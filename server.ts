@@ -3457,30 +3457,72 @@ async function handleProductionLedgerQuery(trimmedMsg: string, clientContext: an
       }
 
       const normalizeFloor = (f: string) => (f || '').trim().toLowerCase().replace(/[-_\s]+/g, '');
+      const UNIT_PRODUCTION_START_DATES: Record<string, string> = {
+        eslext1: '2026-11-01',
+        eslextension1: '2026-11-01'
+      };
+
       const dynamicFloors = Array.isArray(clientContext?.floors)
         ? clientContext.floors.map((f: any) => typeof f === 'string' ? f : (f?.name || f?.id || f?.floor || '')).filter(Boolean)
         : [];
-      const allUnits = Array.from(new Set([
-        ...STANDARD_FACTORY_FLOORS,
-        ...dynamicFloors,
-        ...ledger.map((r: any) => r.floor || r.unitName).filter(Boolean)
-      ]));
 
-      const rows = allUnits.map(unitName => {
+      const unitDisplayByNorm = new Map<string, string>();
+      const registerUnit = (rawName: string) => {
+        const trimmed = String(rawName || '').trim();
+        if (!trimmed) return;
+        const norm = normalizeFloor(trimmed);
+        if (!norm) return;
+        if (!unitDisplayByNorm.has(norm)) {
+          unitDisplayByNorm.set(norm, trimmed);
+        }
+      };
+      STANDARD_FACTORY_FLOORS.forEach(registerUnit);
+      ledger.map((r: any) => r.floor || r.unitName).filter(Boolean).forEach(registerUnit);
+      dynamicFloors.forEach(registerUnit);
+
+      const allUnits = Array.from(unitDisplayByNorm.values());
+      const sortedUnitsForMatch = [...allUnits].sort((a, b) => b.length - a.length);
+      const targetUnit = sortedUnitsForMatch.find(u =>
+        lowerMsg.includes(u.toLowerCase()) || normalizeFloor(lowerMsg).includes(normalizeFloor(u))
+      );
+      const targetUnitNorm = targetUnit ? normalizeFloor(targetUnit) : null;
+
+      interface ServerUnitMissingRow {
+        unit: string;
+        missingDates: string[];
+        totalMissingDays: number;
+        updatedDates: string[];
+        startDate: string | null;
+        notStartedInRange: boolean;
+      }
+
+      const rows: ServerUnitMissingRow[] = [];
+      allUnits.forEach(unitName => {
         const normUnit = normalizeFloor(unitName);
+        const unitStartDate = UNIT_PRODUCTION_START_DATES[normUnit] || null;
+        const eligibleTargetDates = unitStartDate
+          ? targetDates.filter(dateStr => dateStr >= unitStartDate)
+          : targetDates;
+
+        const isExplicitlyQueried = Boolean(targetUnitNorm && targetUnitNorm === normUnit);
+        if (unitStartDate && eligibleTargetDates.length === 0 && !isExplicitlyQueried) {
+          return;
+        }
+
         const updatedDatesSet = new Set<string>();
 
         ledger.forEach((r: any) => {
           const rDate = String(r.date || '').trim();
-          if (!rDate || !targetDates.includes(rDate)) return;
+          if (!rDate || !eligibleTargetDates.includes(rDate)) return;
 
           const rFloor = normalizeFloor(r.floor || r.unit || '');
-          const isMatch = 
+          const isMatch =
             rFloor === normUnit ||
             (normUnit.includes('sub') && rFloor.includes('sub')) ||
             (normUnit === 'autostripe' && rFloor.includes('stripe')) ||
-            (normUnit === 'eflextension' && (rFloor.includes('eflext') || rFloor === 'eflextension')) ||
-            (normUnit === 'eslextension' && (rFloor.includes('eslext') || rFloor === 'eslextension'));
+            (normUnit === 'eflextension' && (rFloor === 'eflext' || rFloor === 'eflextension')) ||
+            (normUnit === 'eslextension' && (rFloor === 'eslext' || rFloor === 'eslextension')) ||
+            ((normUnit === 'eslext1' || normUnit === 'eslextension1') && (rFloor === 'eslext1' || rFloor === 'eslextension1'));
 
           if (isMatch) {
             updatedDatesSet.add(rDate);
@@ -3488,29 +3530,37 @@ async function handleProductionLedgerQuery(trimmedMsg: string, clientContext: an
         });
 
         const missingDates: string[] = [];
-        targetDates.forEach(dateStr => {
+        eligibleTargetDates.forEach(dateStr => {
           if (!updatedDatesSet.has(dateStr)) {
             missingDates.push(formatHumanDate(dateStr));
           }
         });
 
-        return {
+        rows.push({
           unit: unitName,
           missingDates,
           totalMissingDays: missingDates.length,
-          updatedDates: Array.from(updatedDatesSet).sort().map(d => formatHumanDate(d))
-        };
+          updatedDates: Array.from(updatedDatesSet).sort().map(d => formatHumanDate(d)),
+          startDate: unitStartDate,
+          notStartedInRange: Boolean(unitStartDate && eligibleTargetDates.length === 0)
+        });
       });
 
       rows.sort((a, b) => b.totalMissingDays - a.totalMissingDays || a.unit.localeCompare(b.unit));
 
-      const targetUnit = allUnits.find(u => lowerMsg.includes(u.toLowerCase()));
       let reply = `Here is the verified **Datewise Production Update Missing Report (Unit by Unit)** for **${timeframeLabel}**:\n\n`;
+
+      const formatRowDates = (r: ServerUnitMissingRow) => {
+        if (r.notStartedInRange && r.startDate) {
+          return `None (Production started ${formatHumanDate(r.startDate)})`;
+        }
+        return r.missingDates.length > 0 ? r.missingDates.join(', ') : 'None';
+      };
 
       if (targetUnit) {
         const uRow = rows.find(r => r.unit.toLowerCase() === targetUnit.toLowerCase());
         if (uRow) {
-          const mStr = uRow.missingDates.length > 0 ? uRow.missingDates.join(', ') : 'None';
+          const mStr = formatRowDates(uRow);
           reply += `🔎 **Focused Unit Check (${uRow.unit}):**\n` +
             `**${uRow.unit}** - **${mStr}** - **${uRow.totalMissingDays} day${uRow.totalMissingDays === 1 ? '' : 's'}**\n\n`;
         }
@@ -3521,14 +3571,14 @@ async function handleProductionLedgerQuery(trimmedMsg: string, clientContext: an
       reply += `| :--- | :--- | :--- |\n`;
 
       rows.forEach(r => {
-        const datesStr = r.missingDates.length > 0 ? r.missingDates.join(', ') : 'None';
+        const datesStr = formatRowDates(r);
         const dayLabel = `${r.totalMissingDays} day${r.totalMissingDays === 1 ? '' : 's'}`;
         reply += `| **${r.unit}** | ${datesStr} | ${dayLabel} |\n`;
       });
 
       reply += `\n**Unit-Missing Dates-Total Missing days:**\n`;
       rows.forEach(r => {
-        const datesStr = r.missingDates.length > 0 ? r.missingDates.join(', ') : 'None';
+        const datesStr = formatRowDates(r);
         const dayLabel = `${r.totalMissingDays} day${r.totalMissingDays === 1 ? '' : 's'}`;
         reply += `• **${r.unit}** - ${datesStr} - ${dayLabel}\n`;
       });
@@ -3536,11 +3586,15 @@ async function handleProductionLedgerQuery(trimmedMsg: string, clientContext: an
       const unitsWithMissing = rows.filter(r => r.totalMissingDays > 0);
       const unitsUpToDate = rows.filter(r => r.totalMissingDays === 0);
       const formattedTargetDates = targetDates.map(d => formatHumanDate(d)).join(', ');
+      const startDateNotes = rows
+        .filter(r => r.startDate && targetDates[0] && targetDates[0] < r.startDate)
+        .map(r => `**${r.unit}** started production from **${formatHumanDate(r.startDate!)}** (earlier dates excluded)`);
 
       reply += `\n📊 **Summary (${timeframeLabel}):**\n` +
         `• **Production Dates Evaluated (${targetDates.length} days)**: ${formattedTargetDates}\n` +
         `• **Units with Missing Updates (${unitsWithMissing.length})**: ${unitsWithMissing.map(u => `${u.unit} (${u.totalMissingDays}d)`).join(', ') || 'None'}\n` +
-        `• **Fully Updated Units (${unitsUpToDate.length})**: ${unitsUpToDate.map(u => u.unit).join(', ')}`;
+        `• **Fully Updated Units (${unitsUpToDate.length})**: ${unitsUpToDate.map(u => u.unit).join(', ')}` +
+        (startDateNotes.length > 0 ? `\n• **Unit Launch Note**: ${startDateNotes.join('; ')}` : '');
 
       return {
         handled: true,
