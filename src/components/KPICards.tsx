@@ -306,10 +306,10 @@ export default function KPICards({ kpis, filterState }: KPICardsProps) {
 
   // Machine Status
   let inHouseTotalMachines = 0;
-  const inHouseConfigs = getUnitConfigs().filter(u => !u.unitName.toLowerCase().includes('sub'));
+  const inHouseConfigs = getUnitConfigs().filter(u => !String(u.unitName || '').toLowerCase().includes('sub'));
   const totalConfiguredInHouseMachines = inHouseConfigs.reduce((sum, u) => sum + Number(u.totalMachine || 0), 0) || 222;
 
-  const activeUnitFilter = filterState?.unit;
+  const activeUnitFilter = filterState?.unit ? String(filterState.unit) : '';
   if (activeUnitFilter && activeUnitFilter !== 'all' && !activeUnitFilter.toLowerCase().includes('in-house')) {
     inHouseTotalMachines = getTotalMachinesForUnit(activeUnitFilter, 66);
   } else {

@@ -80,6 +80,7 @@ const formatShortDate = (dateStr: string) => {
 const formatUnitLabel = (name: string): string => {
   const n = (name || '').trim().toLowerCase();
   if (n.includes('sub')) return 'Sub-Contact';
+  if (n.includes('esl-ext-1') || n.includes('esl ext 1') || n.replace(/[-_\s]/g, '') === 'eslext1' || n.replace(/[-_\s]/g, '') === 'eslextension1') return 'ESL-EXT-1';
   if (n.includes('esl')) return 'ESL-Extension';
   if (n.includes('auto')) return 'Auto-Stripe';
   if (n === 'extension' || n.includes('efl-ext') || n.includes('eflextension')) return 'Extension';
@@ -287,11 +288,11 @@ export default function DashboardQualityLossCards({ filterState }: DashboardQual
         }
 
         if (u.key === 'esl-ext') {
-          if (floor.includes('esl') || unit.includes('esl')) {
+          if (isRecordMatchingFloor(r, 'ESL-Extension')) {
             matchingRowIndices.push(idx);
             rows.push(r);
-            return;
           }
+          return;
         }
 
         const isMatch = u.matchKeys.some(k => floor === k || unit === k || floor.includes(k) || isRecordMatchingFloor(r, u.name));
@@ -379,7 +380,8 @@ export default function DashboardQualityLossCards({ filterState }: DashboardQual
       remainingRowsWithIndex.forEach(({ r }) => {
         const rawName = (r.floor || r.unit || '').trim();
         if (!rawName) return;
-        const name = rawName.toUpperCase();
+        const clean = rawName.toLowerCase().replace(/[-_\s.]+/g, '');
+        const name = (clean === 'eslext1' || clean === 'eslextension1') ? 'ESL-EXT-1' : rawName.toUpperCase();
         if (!remainingGroups[name]) remainingGroups[name] = [];
         remainingGroups[name].push(r);
       });

@@ -19,6 +19,7 @@ import { GasClient } from '../lib/gasClient';
 import { generateInitialLedger } from '../components/ProductionLedgerView';
 import { normalizeDateKey, normalizeFloorKey } from '../lib/userPermissions';
 import { SupabaseSync } from '../lib/supabaseClient';
+import { saveUnitConfigs, UnitThresholdConfig } from '../lib/unitStore';
 import { sanitizeOrderPlanRemarks, deduplicateOrderPlans, getOrderPlanCanonicalId } from '../lib/knittingStatusStore';
 import { TextileClosePMCStorage } from '../lib/textileClosePMCStore';
 
@@ -393,6 +394,27 @@ export const GlobalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const supabaseTextilePromise = SupabaseSync.isConfigured()
         ? SupabaseSync.fetchTextileCloseRecords(undefined, forceRefresh).catch(() => [])
         : Promise.resolve([]);
+      const supabaseSettingsPromise = SupabaseSync.isConfigured()
+        ? SupabaseSync.fetchSettings(forceRefresh).catch(() => null)
+        : Promise.resolve(null);
+
+      // Hydrate unitStore (factory_units such as ESL-EXT-1) for ALL users even if they lack Settings tab access
+      supabaseSettingsPromise.then(remoteSettings => {
+        if (remoteSettings?.unitConfigs && Array.isArray(remoteSettings.unitConfigs) && remoteSettings.unitConfigs.length > 0) {
+          const normalized: UnitThresholdConfig[] = remoteSettings.unitConfigs.map((u: any, idx: number) => ({
+            id: u.id || `unit-${(u.name || u.unitName || `u${idx}`).toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+            unitName: (u.unitName || u.name || `Unit ${idx + 1}`).trim(),
+            productionCapacity: Number(u.productionCapacity ?? u.capacityKgPerDay) || 0,
+            totalMachine: Number(u.totalMachine ?? u.totalMachines) || 0,
+            avgProdPerMachine: Number(u.avgProdPerMachine) || 0
+          }));
+          const fingerprint = JSON.stringify(normalized);
+          if (lastSettingsSyncRef.current !== fingerprint) {
+            lastSettingsSyncRef.current = fingerprint;
+            saveUnitConfigs(normalized);
+          }
+        }
+      }).catch(() => {});
 
       // Fast-path: Update state as soon as each Supabase dataset resolves
       supabaseOrdersPromise.then(orders => {
@@ -683,6 +705,19 @@ export const GlobalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             setTextileRecords(fresh);
             TextileClosePMCStorage.saveRecords(fresh);
             setLastSyncedAt(new Date());
+          }
+        } else if (table === 'settings') {
+          const remoteSettings = await SupabaseSync.fetchSettings(true);
+          if (remoteSettings?.unitConfigs && Array.isArray(remoteSettings.unitConfigs) && remoteSettings.unitConfigs.length > 0) {
+            const normalized: UnitThresholdConfig[] = remoteSettings.unitConfigs.map((u: any, idx: number) => ({
+              id: u.id || `unit-${(u.name || u.unitName || `u${idx}`).toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+              unitName: (u.unitName || u.name || `Unit ${idx + 1}`).trim(),
+              productionCapacity: Number(u.productionCapacity ?? u.capacityKgPerDay) || 0,
+              totalMachine: Number(u.totalMachine ?? u.totalMachines) || 0,
+              avgProdPerMachine: Number(u.avgProdPerMachine) || 0
+            }));
+            lastSettingsSyncRef.current = JSON.stringify(normalized);
+            saveUnitConfigs(normalized);
           }
         }
       } catch {}

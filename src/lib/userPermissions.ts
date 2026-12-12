@@ -13,25 +13,12 @@ export const ALL_FACTORY_FLOORS: string[] = [
   'Auto Stripe',
   'EFL-Extension',
   'ESL-Extension',
+  'ESL-EXT-1',
   'Sub-Contact'
 ];
 
 /**
- * Returns dynamic list of all factory floors including custom units added in Settings
- */
-export const getAllFactoryFloors = (): string[] => {
-  try {
-    const configs = getUnitConfigs();
-    const configNames = configs.map(c => c.unitName?.trim()).filter(Boolean);
-    const set = new Set<string>([...ALL_FACTORY_FLOORS, ...configNames]);
-    return Array.from(set);
-  } catch {
-    return [...ALL_FACTORY_FLOORS];
-  }
-};
-
-/**
- * Normalizes floor names across spelling / hyphen variations
+ * Normalizes floor names across spelling / hyphen / case variations
  */
 export const normalizeFloorKey = (floor: string): string => {
   if (!floor) return '';
@@ -42,16 +29,49 @@ export const normalizeFloorKey = (floor: string): string => {
   if (clean === 'autostripe') return 'Auto Stripe';
   if (clean === 'extension' || clean === 'eflextension' || clean === 'eflext' || clean === 'eflextn') return 'EFL-Extension';
   if (clean === 'eslextension' || clean === 'eslext' || clean === 'eslextn' || clean === 'esl') return 'ESL-Extension';
+  if (clean === 'eslext1' || clean === 'eslextension1') return 'ESL-EXT-1';
   if (clean === 'subcontact' || clean === 'sub' || clean === 'subcontract') return 'Sub-Contact';
-  
-  // Check if it matches any floor in getAllFactoryFloors
-  const allCurrent = getAllFactoryFloors();
-  const match = allCurrent.find(
+
+  // Check configured units directly from unitStore (avoiding circular call into getAllFactoryFloors)
+  try {
+    const configs = getUnitConfigs();
+    const configMatch = configs.find(
+      c => c.unitName && c.unitName.trim().toLowerCase().replace(/[-\s_]/g, '') === clean
+    );
+    if (configMatch) return configMatch.unitName.trim();
+  } catch {}
+
+  const staticMatch = ALL_FACTORY_FLOORS.find(
     f => f.toLowerCase().replace(/[-\s_]/g, '') === clean
   );
-  if (match) return match;
+  if (staticMatch) return staticMatch;
 
   return floor.trim();
+};
+
+/**
+ * Returns dynamic list of all factory floors including custom units added in Settings
+ */
+export const getAllFactoryFloors = (): string[] => {
+  try {
+    const configs = getUnitConfigs();
+    const configNames = configs.map(c => c.unitName?.trim()).filter(Boolean) as string[];
+    const seenClean = new Set<string>();
+    const result: string[] = [];
+
+    [...ALL_FACTORY_FLOORS, ...configNames].forEach(name => {
+      const canonical = normalizeFloorKey(name);
+      const cleanKey = canonical.toLowerCase().replace(/[-\s_]/g, '');
+      if (cleanKey && !seenClean.has(cleanKey)) {
+        seenClean.add(cleanKey);
+        result.push(canonical);
+      }
+    });
+
+    return result;
+  } catch {
+    return [...ALL_FACTORY_FLOORS];
+  }
 };
 
 /**

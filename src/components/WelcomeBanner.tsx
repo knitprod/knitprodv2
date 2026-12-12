@@ -75,7 +75,8 @@ function isRecordMatchingFloor(record: LedgerRecord, floorId: string): boolean {
     return (f.includes('efl') && (f.includes('ext') || f.includes('extension')));
   }
   if (target === 'esl-extension') {
-    return (f.includes('esl') && (f.includes('ext') || f.includes('extension')));
+    const clean = f.replace(/[-_\s.]+/g, '');
+    return clean === 'eslext' || clean === 'eslextension';
   }
   if (target === 'efl-2') {
     return f === 'efl-2' || f === 'efl 2' || f === 'efl2';

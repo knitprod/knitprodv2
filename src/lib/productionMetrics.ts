@@ -22,6 +22,8 @@ export const FLOOR_MULTIPLIERS: Record<string, number> = {
   eflextension: 180,
   extension: 180,
   eslextension: 200,
+  eslext1: 233.33,
+  eslextension1: 233.33,
 };
 
 export const getFloorMultiplier = (fName: string): number => {
@@ -37,6 +39,7 @@ export function normalizeFloorKey(name: string): string {
   
   if (clean === 'ekl') return 'ekl';
   if (clean === 'efl2' || clean === 'efl-2' || clean === 'efl 2') return 'efl2';
+  if (clean === 'eslext1' || clean === 'eslextension1') return 'eslext1';
   if (clean.includes('eflext') || clean === 'eflextension' || clean === 'extension') return 'eflextension';
   if (clean.includes('eslext') || clean === 'eslextension') return 'eslextension';
   if (clean.includes('stripe') || clean === 'autostripe' || clean === 'auto') return 'autostripe';

@@ -32,6 +32,35 @@ const BUYER_STORAGE_KEY = 'knitprod_buyers';
 
 let memoryBuyers: string[] | null = null;
 
+export function normalizeBuyersList(input: any): string[] {
+  const arr = Array.isArray(input)
+    ? input
+    : typeof input === 'string'
+      ? input.split(',')
+      : [];
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const item of arr) {
+    let raw = '';
+    if (typeof item === 'string') {
+      raw = item;
+    } else if (item && typeof item === 'object') {
+      if (item.status === 'Inactive') continue;
+      raw = String(item.buyer_name ?? item.buyerName ?? item.name ?? item.label ?? '');
+    } else if (item !== null && item !== undefined) {
+      raw = String(item);
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      clean.push(trimmed);
+    }
+  }
+  return clean;
+}
+
 export function getBuyers(): string[] {
   if (memoryBuyers && memoryBuyers.length > 0) {
     return [...memoryBuyers];
@@ -42,8 +71,17 @@ export function getBuyers(): string[] {
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          memoryBuyers = parsed;
-          return [...parsed];
+          const sanitized = normalizeBuyersList(parsed);
+          if (sanitized.length > 0) {
+            memoryBuyers = sanitized;
+            // Self-heal if localStorage previously cached raw DB row objects
+            if (parsed.some(item => typeof item !== 'string')) {
+              try {
+                localStorage.setItem(BUYER_STORAGE_KEY, JSON.stringify(sanitized));
+              } catch {}
+            }
+            return [...sanitized];
+          }
         }
       }
     } catch (e) {
@@ -54,18 +92,19 @@ export function getBuyers(): string[] {
   return [...DEFAULT_BUYERS];
 }
 
-export function saveBuyers(buyers: string[]): void {
+export function saveBuyers(buyers: any[]): void {
   try {
-    memoryBuyers = [...buyers];
+    const sanitized = normalizeBuyersList(buyers);
+    memoryBuyers = [...sanitized];
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem(BUYER_STORAGE_KEY, JSON.stringify(buyers));
+        localStorage.setItem(BUYER_STORAGE_KEY, JSON.stringify(sanitized));
       } catch (err) {
         console.warn('Error persisting buyers to localStorage:', err);
       }
       setTimeout(() => {
         try {
-          window.dispatchEvent(new CustomEvent('buyers_updated', { detail: buyers }));
+          window.dispatchEvent(new CustomEvent('buyers_updated', { detail: sanitized }));
         } catch {}
       }, 0);
     }
@@ -75,10 +114,10 @@ export function saveBuyers(buyers: string[]): void {
 }
 
 export function addBuyer(newBuyer: string): string[] {
-  const trimmed = newBuyer.trim();
+  const trimmed = String(newBuyer || '').trim();
   if (!trimmed) return getBuyers();
   const current = getBuyers();
-  if (!current.some(b => b.toLowerCase() === trimmed.toLowerCase())) {
+  if (!current.some(b => String(b).toLowerCase() === trimmed.toLowerCase())) {
     const updated = [...current, trimmed];
     saveBuyers(updated);
     return updated;
@@ -87,14 +126,15 @@ export function addBuyer(newBuyer: string): string[] {
 }
 
 export function removeBuyer(buyerToRemove: string): string[] {
+  const target = String(buyerToRemove || '').trim();
   const current = getBuyers();
-  const updated = current.filter(b => b !== buyerToRemove);
+  const updated = current.filter(b => b !== target);
   saveBuyers(updated);
   return updated;
 }
 
 export function renameBuyerInStore(oldName: string, newName: string): string[] {
-  const trimmed = newName.trim();
+  const trimmed = String(newName || '').trim();
   if (!trimmed || !oldName) return getBuyers();
   const current = getBuyers();
   const updated = current.map(b => b === oldName ? trimmed : b);

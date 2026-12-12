@@ -1240,8 +1240,20 @@ export default function ProductionLedgerView({ currentUser }: ProductionLedgerVi
     const defaultList = getAllFactoryFloors();
     const fromRecords = enrichedLedger.map((r) => r.floor).filter(Boolean);
     const fromConfigs = unitConfigs.map((c) => c.unitName).filter(Boolean);
-    const set = new Set([...defaultList, ...fromRecords, ...fromConfigs]);
-    return Array.from(set);
+    const seenClean = new Set<string>();
+    const result: string[] = [];
+
+    [...defaultList, ...fromConfigs, ...fromRecords].forEach((raw) => {
+      if (!raw) return;
+      const canonical = normalizeFloorKey(raw);
+      const cleanKey = canonical.toLowerCase().replace(/[-\s_]/g, '');
+      if (cleanKey && !seenClean.has(cleanKey)) {
+        seenClean.add(cleanKey);
+        result.push(canonical);
+      }
+    });
+
+    return result;
   }, [enrichedLedger, unitConfigs]);
 
   // Extract all unique years present in the ledger (sorted descending)
@@ -1454,11 +1466,14 @@ export default function ProductionLedgerView({ currentUser }: ProductionLedgerVi
       let matchesUnit = true;
       if (appliedUnit !== 'all') {
         if (appliedUnit === 'In-House' || appliedUnit === 'In-House (All)') {
-          matchesUnit = r.floor !== 'Sub-Contact' && r.unit !== 'Sub-Contact';
+          matchesUnit = normalizeFloorKey(r.floor || '') !== 'Sub-Contact' && normalizeFloorKey(r.unit || '') !== 'Sub-Contact';
         } else if (appliedUnit === 'Sub-Contact') {
-          matchesUnit = r.floor === 'Sub-Contact' || r.unit === 'Sub-Contact';
+          matchesUnit = normalizeFloorKey(r.floor || '') === 'Sub-Contact' || normalizeFloorKey(r.unit || '') === 'Sub-Contact';
         } else {
-          matchesUnit = r.floor === appliedUnit;
+          const targetNorm = normalizeFloorKey(appliedUnit);
+          matchesUnit =
+            normalizeFloorKey(r.floor || '') === targetNorm ||
+            normalizeFloorKey(r.unit || '') === targetNorm;
         }
       }
 
@@ -1906,6 +1921,8 @@ export default function ProductionLedgerView({ currentUser }: ProductionLedgerVi
       eflextension: 180,
       extension: 180,
       eslextension: 200,
+      eslext1: 233.33,
+      eslextension1: 233.33,
     };
 
     const getFloorMultiplier = (fName: string) => {
@@ -2144,16 +2161,27 @@ export default function ProductionLedgerView({ currentUser }: ProductionLedgerVi
   // FLOOR-WISE PERFORMANCE CARD COMPUTATIONS
   // ----------------------------------------------------
   const floorSummaries = useMemo(() => {
-    const floorsList = ['EKL', 'EFL', 'EFL-2', 'Auto Stripe', 'EFL-Extension', 'ESL-Extension', 'Sub-Contact'];
-    
+    const activeScopedRecords = summaryKPIs.targetPeriodRecords || filteredRecords;
+    const seenFloors = new Set<string>();
+    const floorsList: string[] = [];
+
+    [
+      ...getAllFactoryFloors(),
+      ...unitConfigs.map(c => c.unitName).filter(Boolean),
+      ...activeScopedRecords.map(r => r.floor).filter(Boolean)
+    ].forEach((raw) => {
+      if (!raw) return;
+      const canonical = normalizeFloorKey(raw);
+      const clean = canonical.toLowerCase().replace(/[-\s_]/g, '');
+      if (clean && !seenFloors.has(clean)) {
+        seenFloors.add(clean);
+        floorsList.push(canonical);
+      }
+    });
+
     const isFloorMatch = (recordFloor: string, targetFloor: string) => {
       if (!recordFloor || !targetFloor) return false;
-      const r = recordFloor.trim().toLowerCase().replace(/[-\s_]/g, '');
-      const t = targetFloor.trim().toLowerCase().replace(/[-\s_]/g, '');
-      if (r === t) return true;
-      if ((r === 'extension' || r === 'eflextension') && (t === 'extension' || t === 'eflextension')) return true;
-      if (r === 'autostripe' && t === 'autostripe') return true;
-      return false;
+      return normalizeFloorKey(recordFloor) === normalizeFloorKey(targetFloor);
     };
 
     const getFloorDateStatus = (dateStr: string) => {
@@ -2175,8 +2203,7 @@ export default function ProductionLedgerView({ currentUser }: ProductionLedgerVi
       return { isLive: false, label: formatSingleDate(cleanDate), dateStr: cleanDate };
     };
 
-    // Use scoped targetPeriodRecords from summaryKPIs (by default: active running month, or selected filter period)
-    const activeScopedRecords = summaryKPIs.targetPeriodRecords || filteredRecords;
+    // Using activeScopedRecords resolved above for Floor-Wise cards
 
     return floorsList.map((floorName) => {
       const isSub = floorName.toLowerCase().includes('sub');
@@ -2371,7 +2398,7 @@ export default function ProductionLedgerView({ currentUser }: ProductionLedgerVi
         dateStatus
       };
     });
-  }, [summaryKPIs.targetPeriodRecords, filteredRecords, enrichedLedger]);
+  }, [summaryKPIs.targetPeriodRecords, filteredRecords, enrichedLedger, unitConfigs]);
 
   // ----------------------------------------------------
   // UNIT-BY-UNIT MANPOWER & ABSENT LOG SUMMARY

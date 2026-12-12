@@ -7,7 +7,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Settings, Save, Image, Cpu, CheckCircle, ShoppingBag, Plus, X, RotateCcw, Search, RefreshCw, Edit, Trash2, Building2, Layers, Check, Upload, AlertTriangle } from 'lucide-react';
 import { GasClient } from '../lib/gasClient';
 import { SupabaseSync } from '../lib/supabaseClient';
-import { getBuyers, saveBuyers, addBuyer as addNewBuyerToStore, removeBuyer as removeBuyerFromStore, renameBuyerInStore, resetBuyersToDefault } from '../lib/buyerStore';
+import { getBuyers, saveBuyers, addBuyer as addNewBuyerToStore, removeBuyer as removeBuyerFromStore, renameBuyerInStore, resetBuyersToDefault, normalizeBuyersList } from '../lib/buyerStore';
 import { getCompanyLogo, saveCompanyLogo, removeCompanyLogo, getMyLogo, saveMyLogo, removeMyLogo } from '../lib/logoStore';
 import { UnitThresholdConfig, INITIAL_UNIT_CONFIGS, getUnitConfigs, saveUnitConfigs } from '../lib/unitStore';
 import { ActivityLog } from '../types';
@@ -212,9 +212,7 @@ export default function SettingsView({ currentUser }: SettingsViewProps = {}) {
       }
 
       if (remoteSettings.buyers) {
-        const list = Array.isArray(remoteSettings.buyers)
-          ? remoteSettings.buyers
-          : String(remoteSettings.buyers).split(',').map(s => s.trim()).filter(Boolean);
+        const list = normalizeBuyersList(remoteSettings.buyers);
         if (list.length > 0) {
           setBuyersList(list);
           saveBuyers(list);
@@ -240,9 +238,9 @@ export default function SettingsView({ currentUser }: SettingsViewProps = {}) {
     });
 
     const handleBuyersUpdate = (e: Event) => {
-      const customEv = e as CustomEvent<string[]>;
+      const customEv = e as CustomEvent<any[]>;
       if (customEv.detail) {
-        setBuyersList(customEv.detail);
+        setBuyersList(normalizeBuyersList(customEv.detail));
       } else {
         setBuyersList(getBuyers());
       }
@@ -441,7 +439,7 @@ export default function SettingsView({ currentUser }: SettingsViewProps = {}) {
   const handleAddBuyer = () => {
     const trimmed = newBuyerInput.trim();
     if (!trimmed) return;
-    if (buyersList.some(b => b.toLowerCase() === trimmed.toLowerCase())) {
+    if (normalizeBuyersList(buyersList).some(b => String(b || '').toLowerCase() === trimmed.toLowerCase())) {
       setBuyerError(`Buyer "${trimmed}" already exists in directory.`);
       setTimeout(() => setBuyerError(null), 3000);
       return;
@@ -466,8 +464,8 @@ export default function SettingsView({ currentUser }: SettingsViewProps = {}) {
       setBuyerError("Buyer name cannot be empty.");
       return;
     }
-    if (trimmedNew.toLowerCase() !== editingBuyerName.toLowerCase() && 
-        buyersList.some(b => b.toLowerCase() === trimmedNew.toLowerCase())) {
+    if (trimmedNew.toLowerCase() !== String(editingBuyerName || '').toLowerCase() && 
+        normalizeBuyersList(buyersList).some(b => String(b || '').toLowerCase() === trimmedNew.toLowerCase())) {
       setBuyerError(`Buyer "${trimmedNew}" already exists in directory.`);
       return;
     }
@@ -822,8 +820,8 @@ export default function SettingsView({ currentUser }: SettingsViewProps = {}) {
 
               {/* Buyers Chips List */}
               <div className="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
-                {buyersList
-                  .filter(b => b.toLowerCase().includes(buyerSearchFilter.toLowerCase()))
+                {normalizeBuyersList(buyersList)
+                  .filter(b => String(b || '').toLowerCase().includes(String(buyerSearchFilter || '').toLowerCase()))
                   .map(buyer => {
                     const isEditingThis = editingBuyerName === buyer;
                     if (isEditingThis) {
@@ -892,7 +890,7 @@ export default function SettingsView({ currentUser }: SettingsViewProps = {}) {
                       </span>
                     );
                   })}
-                {buyersList.filter(b => b.toLowerCase().includes(buyerSearchFilter.toLowerCase())).length === 0 && (
+                {normalizeBuyersList(buyersList).filter(b => String(b || '').toLowerCase().includes(String(buyerSearchFilter || '').toLowerCase())).length === 0 && (
                   <span className="text-xs font-semibold text-slate-400 py-2">
                     No buyers matching "{buyerSearchFilter}" found.
                   </span>

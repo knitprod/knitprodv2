@@ -11,9 +11,9 @@
       "egressLimitGb": 5,
       "warningThresholdPct": 80,
       "billingResetDay": 1,
-      "trackedBytesThisCycle": 1005500,
-      "calibrationOffsetBytes": 78994500,
-      "cycleMonthKey": "2026-11-d01",
+      "trackedBytesThisCycle": 2344347,
+      "calibrationOffsetBytes": 0,
+      "cycleMonthKey": "2026-12-d01",
       "lastMigratedAt": null,
       "pausedAt": null,
       "activatedAt": "2026-11-22T07:35:02.850Z"
@@ -29,7 +29,7 @@
       "billingResetDay": 1,
       "trackedBytesThisCycle": 0,
       "calibrationOffsetBytes": 0,
-      "cycleMonthKey": "2026-11-d01",
+      "cycleMonthKey": "2026-12-d01",
       "lastMigratedAt": null,
       "pausedAt": "2026-11-22T07:35:02.850Z",
       "activatedAt": null

@@ -67,7 +67,7 @@ import { useGlobalData } from './context/GlobalDataContext';
 import { GasClient } from './lib/gasClient';
 import { SupabaseSync } from './lib/supabaseClient';
 import { getTargetKgForUnit, getTotalMachinesForUnit, saveUnitConfigs, getUnitConfigs } from './lib/unitStore';
-import { calculateLedgerEfficiency, calculateLedgerCapacityUtilization, calculateEffectiveDays, isSubContactRecord } from './lib/productionMetrics';
+import { calculateLedgerEfficiency, calculateLedgerCapacityUtilization, calculateEffectiveDays, isSubContactRecord, isRecordMatchingFloor } from './lib/productionMetrics';
 import { saveBuyers } from './lib/buyerStore';
 import { isPageAllowedForUser, isAntuSuperAdmin } from './lib/userPermissions';
 import { KnittingStatusStorage } from './lib/knittingStatusStore';
@@ -888,18 +888,9 @@ export default function App() {
       }
 
       // Unit filter
-      const activeUnit = filterState.unit || 'all';
+      const activeUnit = String(filterState.unit || 'all');
       if (activeUnit !== 'all') {
-        if (activeUnit === 'In-House' || activeUnit === 'in-house') {
-          filteredRows = filteredRows.filter(r => !isSubContactRecord(r));
-        } else if (activeUnit === 'Sub-Contact' || activeUnit === 'sub-contact') {
-          filteredRows = filteredRows.filter(r => isSubContactRecord(r));
-        } else {
-          filteredRows = filteredRows.filter(r => 
-            (r.floor && r.floor.trim().toLowerCase() === activeUnit.trim().toLowerCase()) ||
-            (r.unit && r.unit.trim().toLowerCase() === activeUnit.trim().toLowerCase())
-          );
-        }
+        filteredRows = filteredRows.filter(r => isRecordMatchingFloor(r, activeUnit));
       }
 
       if (filteredRows.length > 0) {
@@ -921,7 +912,7 @@ export default function App() {
         const capacity = calculateLedgerCapacityUtilization(ihRows, activeUnit, effectiveDays);
 
         let totalMachines = 0;
-        const inHouseConfigs = getUnitConfigs().filter(u => !u.unitName.toLowerCase().includes('sub'));
+        const inHouseConfigs = getUnitConfigs().filter(u => !String(u.unitName || '').toLowerCase().includes('sub'));
         const totalConfiguredInHouseMachines = inHouseConfigs.reduce((sum, u) => sum + Number(u.totalMachine || 0), 0) || 222;
 
         if (activeUnit !== 'all' && !activeUnit.toLowerCase().includes('in-house')) {
@@ -1727,6 +1718,7 @@ export default function App() {
                       'auto-stripe': 'Auto Stripe',
                       'efl-ext': 'EFL-Extension',
                       'esl-ext': 'ESL-Extension',
+                      'esl-ext-1': 'ESL-EXT-1',
                       'sub-contact': 'Sub-Contact'
                     };
                     if (floorId && mapping[floorId]) {

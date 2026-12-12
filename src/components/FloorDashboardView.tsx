@@ -599,6 +599,7 @@ const getMetricsForUnitAndDate = (unitId: string, dateStr: string) => {
     'auto-stripe': 'Auto Stripe',
     'efl-ext': 'EFL-Extension',
     'esl-ext': 'ESL-Extension',
+    'esl-ext-1': 'ESL-EXT-1',
     'sub-contact': 'Sub-Contact'
   };
   const ledgerFloorName = unitToLedgerFloor[unitId] || 'EKL';
@@ -753,6 +754,8 @@ export default function FloorDashboardView({
       'Auto Stripe': 'auto-stripe',
       'EFL-Extension': 'efl-ext',
       'ESL-Extension': 'esl-ext',
+      'ESL-EXT-1': 'esl-ext-1',
+      'ESL-Ext-1': 'esl-ext-1',
       'Sub-Contact': 'sub-contact'
     };
     return mapping[unit] || 'ekl';
@@ -766,6 +769,7 @@ export default function FloorDashboardView({
       'auto-stripe': 'Auto Stripe',
       'efl-ext': 'EFL-Extension',
       'esl-ext': 'ESL-Extension',
+      'esl-ext-1': 'ESL-EXT-1',
       'sub-contact': 'Sub-Contact'
     };
     return mapping[floorId] || 'EKL';
@@ -779,6 +783,7 @@ export default function FloorDashboardView({
       'auto-stripe': 'Epyllion Fabrics LTD.-(Auto Stripe)',
       'efl-ext': 'Epyllion Fabrics LTD.-(EFL Extension)',
       'esl-ext': 'ESL-Extension Knitting Unit-(ESL Extension)',
+      'esl-ext-1': 'ESL-EXT-1 Knitting Unit',
       'sub-contact': 'Sub-Contact Knitting Unit'
     };
     return mapping[floorId] || 'Epyllion Knitting LTD.-(EKL Main Floor)';

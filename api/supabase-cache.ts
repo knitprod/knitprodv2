@@ -581,16 +581,70 @@ export default async function handler(req: any, res: any) {
       });
 
       const [unitsRes, buyersRes, sysRes] = await Promise.all([
-        supabase.from('factory_units').select('*').order('display_order', { ascending: true }),
-        supabase.from('buyers').select('*').order('buyer_name', { ascending: true }),
-        supabase.from('system_settings').select('*').eq('id', 'global').maybeSingle()
+        supabase
+          .from('factory_units')
+          .select('id,unit_name,production_capacity,total_machine,avg_prod_per_machine,target_efficiency,display_order')
+          .order('display_order', { ascending: true }),
+        supabase
+          .from('buyers')
+          .select('buyer_name,status')
+          .order('buyer_name', { ascending: true }),
+        supabase
+          .from('system_settings')
+          .select('reject_threshold,max_idle_machines,alarm_email,company_logo,my_logo')
+          .eq('id', 'global_settings')
+          .maybeSingle()
       ]);
 
-      const settingsData = {
-        units: Array.isArray(unitsRes.data) ? unitsRes.data : [],
-        buyers: Array.isArray(buyersRes.data) ? buyersRes.data : [],
-        systemSettings: sysRes.data || null
-      };
+      const settingsData: any = {};
+
+      if (Array.isArray(unitsRes.data) && unitsRes.data.length > 0) {
+        settingsData.unitConfigs = unitsRes.data.map((u: any, idx: number) => ({
+          id: u.id || `unit-${String(u.unit_name || `u${idx}`).toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+          name: String(u.unit_name || `Unit ${idx + 1}`),
+          unitName: String(u.unit_name || `Unit ${idx + 1}`),
+          capacityKgPerDay: Number(u.production_capacity) || 0,
+          productionCapacity: Number(u.production_capacity) || 0,
+          totalMachines: Number(u.total_machine) || 0,
+          totalMachine: Number(u.total_machine) || 0,
+          avgProdPerMachine: Number(u.avg_prod_per_machine) || 0,
+          targetEfficiency: Number(u.target_efficiency) || 85,
+          displayOrder: Number(u.display_order) || idx + 1
+        }));
+      }
+
+      if (Array.isArray(buyersRes.data) && buyersRes.data.length > 0) {
+        settingsData.buyers = buyersRes.data
+          .filter((b: any) => b && b.status !== 'Inactive' && b.buyer_name)
+          .map((b: any) => String(b.buyer_name).trim())
+          .filter(Boolean);
+      }
+
+      if (sysRes.data) {
+        settingsData.rejectThreshold = Number(sysRes.data.reject_threshold) || 2.5;
+        settingsData.maxIdleMachines = Number(sysRes.data.max_idle_machines) || 5;
+        settingsData.alarmEmail = sysRes.data.alarm_email || 'knitprod@epylliongroup.com';
+        if (sysRes.data.company_logo) settingsData.companyLogo = sysRes.data.company_logo;
+        if (sysRes.data.my_logo) settingsData.myLogo = sysRes.data.my_logo;
+      }
+
+      if (!settingsData.companyLogo || !settingsData.myLogo || settingsData.rejectThreshold === undefined) {
+        try {
+          const { data: appRow } = await supabase
+            .from('app_settings')
+            .select('settings_data')
+            .eq('id', 'global_settings')
+            .maybeSingle();
+          if (appRow?.settings_data) {
+            const sd = appRow.settings_data;
+            if (!settingsData.companyLogo && sd.companyLogo) settingsData.companyLogo = sd.companyLogo;
+            if (!settingsData.myLogo && sd.myLogo) settingsData.myLogo = sd.myLogo;
+            if (settingsData.rejectThreshold === undefined && sd.rejectThreshold) settingsData.rejectThreshold = Number(sd.rejectThreshold);
+            if (settingsData.maxIdleMachines === undefined && sd.maxIdleMachines) settingsData.maxIdleMachines = Number(sd.maxIdleMachines);
+            if (!settingsData.alarmEmail && sd.alarmEmail) settingsData.alarmEmail = sd.alarmEmail;
+          }
+        } catch {}
+      }
 
       try {
         await recordServerEgressBytesCloud(activeSlot.id, estimateWireEgressBytes(settingsData));

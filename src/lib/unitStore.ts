@@ -17,7 +17,8 @@ export const INITIAL_UNIT_CONFIGS: UnitThresholdConfig[] = [
   { id: 'unit-efl-2', unitName: 'EFL-2', productionCapacity: 12320, totalMachine: 43, avgProdPerMachine: 280 },
   { id: 'unit-auto-stripe', unitName: 'Auto Stripe', productionCapacity: 1000, totalMachine: 10, avgProdPerMachine: 120 },
   { id: 'unit-efl-extension', unitName: 'EFL-Extension', productionCapacity: 6620, totalMachine: 38, avgProdPerMachine: 180 },
-  { id: 'unit-esl-extension', unitName: 'ESL-Extension', productionCapacity: 7570, totalMachine: 36, avgProdPerMachine: 200 }
+  { id: 'unit-esl-extension', unitName: 'ESL-Extension', productionCapacity: 7570, totalMachine: 36, avgProdPerMachine: 200 },
+  { id: 'unit-esl-ext-1-1791352049849', unitName: 'ESL-EXT-1', productionCapacity: 4200, totalMachine: 18, avgProdPerMachine: 233.33 }
 ];
 
 const UNIT_STORAGE_KEY = 'knitprod_unit_configs';
@@ -62,14 +63,21 @@ export function saveUnitConfigs(configs: UnitThresholdConfig[]): void {
 export function getUnitConfigByName(unitName: string): UnitThresholdConfig | undefined {
   const configs = getUnitConfigs();
   const normalized = (unitName || '').trim().toLowerCase().replace(/[-_\s]+/g, '');
-  
+  if (!normalized) return undefined;
+
   return configs.find(u => {
-    const configNorm = u.unitName.toLowerCase().replace(/[-_\s]+/g, '');
+    const configNorm = (u.unitName || '').toLowerCase().replace(/[-_\s]+/g, '');
     if (configNorm === normalized) return true;
+    if (normalized === 'eslext1' || normalized === 'eslextension1') {
+      return configNorm === 'eslext1' || configNorm === 'eslextension1';
+    }
+    if (configNorm === 'eslext1' || configNorm === 'eslextension1') {
+      return false;
+    }
     if (normalized.includes('sub') && configNorm.includes('sub')) return true;
     if (normalized === 'autostripe' || normalized === 'auto') return configNorm.includes('stripe');
     if (normalized === 'eflextension' || normalized === 'eflext' || normalized === 'extension') return configNorm.includes('eflext');
-    if (normalized === 'eslextension' || normalized === 'eslext' || normalized === 'esl') return configNorm.includes('eslext');
+    if (normalized === 'eslextension' || normalized === 'eslext' || normalized === 'esl') return configNorm === 'eslextension' || configNorm === 'eslext';
     return false;
   });
 }
@@ -81,21 +89,23 @@ export function getTargetKgForUnit(unitName: string, defaultVal: number = 15000)
 
 export function getTotalMachinesForUnit(unitName: string, defaultVal?: number): number {
   const normalized = (unitName || '').trim().toLowerCase();
-  if (normalized === 'ekl') return 29;
-  
+  const clean = normalized.replace(/[-_\s]+/g, '');
+  if (clean === 'ekl') return 29;
+
   const config = getUnitConfigByName(unitName);
   if (config && config.totalMachine !== undefined && config.totalMachine !== null) {
     const val = Number(config.totalMachine);
     if (!isNaN(val) && val > 0) return val;
   }
   if (defaultVal !== undefined && defaultVal > 0) return defaultVal;
-  
-  if (normalized === 'efl') return 66;
-  if (normalized === 'efl-2' || normalized === 'efl2') return 43;
-  if (normalized.includes('stripe')) return 10;
-  if (normalized.includes('efl-ext') || normalized === 'extension') return 38;
-  if (normalized.includes('esl-ext')) return 36;
-  if (normalized.includes('sub')) return 153;
+
+  if (clean === 'efl') return 66;
+  if (clean === 'efl2') return 43;
+  if (clean.includes('stripe')) return 10;
+  if (clean.includes('eflext') || clean === 'extension') return 38;
+  if (clean === 'eslext1' || clean === 'eslextension1') return 18;
+  if (clean === 'eslext' || clean === 'eslextension') return 36;
+  if (clean.includes('sub')) return 153;
   return 29;
 }
 

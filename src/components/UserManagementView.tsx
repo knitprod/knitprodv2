@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { GasClient } from '../lib/gasClient';
 import { SupabaseSync } from '../lib/supabaseClient';
-import { getBuyers, saveBuyers } from '../lib/buyerStore';
+import { getBuyers, saveBuyers, normalizeBuyersList } from '../lib/buyerStore';
 import { getUnitConfigs, UnitThresholdConfig } from '../lib/unitStore';
 import { isAntuSuperAdmin, getAllFactoryFloors } from '../lib/userPermissions';
 import { 
@@ -143,6 +143,7 @@ const AVAILABLE_UNITS = [
   'Auto Stripe',
   'EFL-Extension',
   'ESL-Extension',
+  'ESL-EXT-1',
   'Sub-Contact'
 ];
 
@@ -512,9 +513,9 @@ export default function UserManagementView({ currentUser }: { currentUser?: User
     const handleBuyersUpdate = (e: Event) => {
       const customEv = e as CustomEvent<any>;
       if (customEv.detail && Array.isArray(customEv.detail)) {
-        setBuyersList(customEv.detail);
+        setBuyersList(normalizeBuyersList(customEv.detail));
       } else if (customEv.detail && Array.isArray(customEv.detail.buyers)) {
-        setBuyersList(customEv.detail.buyers);
+        setBuyersList(normalizeBuyersList(customEv.detail.buyers));
       } else {
         setBuyersList(getBuyers());
       }

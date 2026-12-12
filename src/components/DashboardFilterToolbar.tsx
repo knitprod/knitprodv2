@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useGlobalData } from '../context/GlobalDataContext';
 import { LedgerCalendarDatePicker } from './LedgerCalendarDatePicker';
+import { getAllFactoryFloors, normalizeFloorKey } from '../lib/userPermissions';
 
 interface DashboardFilterToolbarProps {
   filterState?: FilterState;
@@ -37,17 +38,6 @@ export interface FilterState {
   year: string;
 }
 
-const UNITS = [
-  { id: 'all', name: 'All Units' },
-  { id: 'EKL', name: 'EKL' },
-  { id: 'EFL', name: 'EFL' },
-  { id: 'EFL-2', name: 'EFL-2' },
-  { id: 'Auto Stripe', name: 'Auto Stripe' },
-  { id: 'EFL-Extension', name: 'EFL-Extension' },
-  { id: 'ESL-Extension', name: 'ESL-Extension' },
-  { id: 'Sub-Contact', name: 'Sub-Contact' },
-];
-
 const YEARS = [
   { id: 'all', name: 'All Years' },
   { id: '2026', name: '2026' },
@@ -64,6 +54,33 @@ export default function DashboardFilterToolbar({
   defaultDate = ''
 }: DashboardFilterToolbarProps) {
   const { ledger } = useGlobalData();
+  const [dynamicFloors, setDynamicFloors] = useState<string[]>(() => getAllFactoryFloors());
+
+  useEffect(() => {
+    const refreshFloors = () => setDynamicFloors(getAllFactoryFloors());
+    window.addEventListener('unit_configs_updated', refreshFloors);
+    return () => window.removeEventListener('unit_configs_updated', refreshFloors);
+  }, []);
+
+  const unitsList = useMemo(() => {
+    const seen = new Set<string>();
+    const list: { id: string; name: string }[] = [{ id: 'all', name: 'All Units' }];
+
+    const addUnit = (rawName?: string) => {
+      if (!rawName) return;
+      const canonical = normalizeFloorKey(rawName);
+      const clean = canonical.toLowerCase().replace(/[-\s_]/g, '');
+      if (clean && clean !== 'all' && clean !== 'inhouse' && !seen.has(clean)) {
+        seen.add(clean);
+        list.push({ id: canonical, name: canonical });
+      }
+    };
+
+    dynamicFloors.forEach(addUnit);
+    (ledger || []).forEach(r => addUnit(r.floor));
+
+    return list;
+  }, [dynamicFloors, ledger]);
 
   // Extract unique available dates present in the ledger
   const availableLedgerDates = useMemo(() => {
@@ -101,11 +118,13 @@ export default function DashboardFilterToolbar({
     }
   }, [filterState, defaultUnit]);
 
-  const filteredUnits = UNITS.filter(u => 
+  const filteredUnits = unitsList.filter(u => 
     u.name.toLowerCase().includes(unitSearch.toLowerCase())
   );
 
-  const activeUnitObj = UNITS.find(u => u.id === unit) || UNITS[0];
+  const activeUnitObj =
+    unitsList.find(u => u.id === unit || (u.id !== 'all' && unit !== 'all' && normalizeFloorKey(u.id) === normalizeFloorKey(unit))) ||
+    unitsList[0];
 
   const handleApply = () => {
     let computedDateMode: 'single' | 'range' | 'month' | 'year' = 'range';

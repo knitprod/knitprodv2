@@ -188,13 +188,18 @@ export default function DashboardSecondaryElementCards({ filterState }: Dashboar
       { key: 'esl-extension', name: 'ESL-Extension', label: 'ESL-Extension', matchKeys: ['esl-extension', 'esl extension', 'esl-ext', 'esl'] },
     ];
 
+    const hasEslExt1 = inHouseRows.some(r => isRecordMatchingFloor(r, 'ESL-EXT-1'));
+    const activeUnits = hasEslExt1
+      ? [...standardUnits, { key: 'esl-ext-1', name: 'ESL-EXT-1', label: 'ESL-EXT-1', matchKeys: ['esl-ext-1', 'esl-ext-1'] }]
+      : standardUnits;
+
     const result: SecondaryElementMetric[] = [];
 
-    for (const u of standardUnits) {
+    for (const u of activeUnits) {
       const rows = inHouseRows.filter(r => {
         const floor = (r.floor || '').trim().toLowerCase();
         const unit = (r.unit || '').trim().toLowerCase();
-        
+
         // Exact match with exclusion to avoid EFL matching EFL-2 or EFL-Extension incorrectly
         if (u.key === 'efl') {
           if (floor.includes('efl-2') || floor.includes('efl 2') || floor.includes('extension') || floor.includes('ext')) {
@@ -208,6 +213,12 @@ export default function DashboardSecondaryElementCards({ filterState }: Dashboar
           if (floor.includes('esl') || unit.includes('esl')) {
             return false;
           }
+        }
+        if (u.key === 'esl-extension') {
+          return isRecordMatchingFloor(r, 'ESL-Extension');
+        }
+        if (u.key === 'esl-ext-1') {
+          return isRecordMatchingFloor(r, 'ESL-EXT-1');
         }
 
         return u.matchKeys.some(k => floor === k || unit === k || floor.includes(k) || unit.includes(k) || isRecordMatchingFloor(r, u.name));

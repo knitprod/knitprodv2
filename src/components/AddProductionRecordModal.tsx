@@ -150,15 +150,19 @@ export default function AddProductionRecordModal({
       if (normalizedUserUnits.some(u => u.toLowerCase() === 'all' || u.toLowerCase() === 'allunits')) {
         return allFloors;
       }
-      
-      const matched = allFloors.filter(f => 
-        normalizedUserUnits.some(u => normalizeFloorKey(u) === normalizeFloorKey(f))
-      );
-      if (matched.length > 0) return matched;
-      
-      // If no standard floor matched, return the normalized user units
-      const custom = normalizedUserUnits.filter(Boolean);
-      if (custom.length > 0) return custom;
+
+      const result: string[] = [];
+      const seenKeys = new Set<string>();
+      normalizedUserUnits.forEach(u => {
+        const match = allFloors.find(f => normalizeFloorKey(f) === normalizeFloorKey(u));
+        const finalName = match || u;
+        const cleanKey = finalName.toLowerCase().replace(/[-\s_]/g, '');
+        if (cleanKey && !seenKeys.has(cleanKey)) {
+          seenKeys.add(cleanKey);
+          result.push(finalName);
+        }
+      });
+      if (result.length > 0) return result;
     }
 
     if (record?.floor) {
