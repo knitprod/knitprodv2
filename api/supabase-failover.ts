@@ -957,15 +957,208 @@ export default async function handler(req: any, res: any) {
 
         const missingRequired = checks.filter((c) => !c.ok);
         const firstNetErr = missingRequired.find((m) => m.error?.startsWith('Cannot reach') || m.error?.startsWith('Network connection'));
+        let targetLedgerCount: number | null = null;
+        if (missingRequired.length === 0) {
+          const tLedger = await withSupabaseRetry(
+            () => targetClient.from('production_ledger').select('*', { count: 'exact', head: true }),
+            2,
+            400
+          );
+          if (!tLedger.error) targetLedgerCount = tLedger.count ?? null;
+        }
         return res.status(200).json({
           success: missingRequired.length === 0,
           checks,
+          summary: {
+            sourceLedgerCount: sourceProbe.count ?? null,
+            targetLedgerCount
+          },
           message:
             missingRequired.length === 0
-              ? `Pre-flight passed on ${sourceSlot.label} & ${targetSlot.label}. Starting table copy...`
+              ? `Pre-flight passed on ${sourceSlot.label} & ${targetSlot.label}. Replacing target data with fresh copy...`
               : firstNetErr?.error
                 ? firstNetErr.error
                 : `Target server is missing or denying access to: ${missingRequired.map((m) => m.table).join(', ')}. Copy & run the 12-Table Setup SQL in ${targetSlot.label}'s SQL Editor first.`
+        });
+      }
+
+      if (phase === 'clear') {
+        const tableName = String(body.table || '').trim();
+        const def = MIGRATION_TABLES.find((t) => t.table === tableName);
+        if (!def) {
+          return res.status(400).json({ success: false, message: `Unsupported migration table: ${tableName}` });
+        }
+
+        const sourceClient = createClient(sourceUrl, sourceSlot.supabaseKey, {
+          auth: { persistSession: false, autoRefreshToken: false }
+        });
+        const targetClient = createClient(targetUrl, targetSlot.supabaseKey, {
+          auth: { persistSession: false, autoRefreshToken: false }
+        });
+
+        // Safety: Verify source table is readable BEFORE clearing any target rows
+        const srcCheck = await withSupabaseRetry(
+          () => sourceClient.from(def.table).select('*', { count: 'exact', head: true }),
+          2,
+          400
+        );
+        if (srcCheck.error) {
+          const isMissing =
+            srcCheck.error.code === 'PGRST205' ||
+            srcCheck.error.code === '42P01' ||
+            srcCheck.error.message?.includes('does not exist');
+          if (!def.required || isMissing) {
+            return res.status(200).json({
+              success: true,
+              table: def.table,
+              skipped: true,
+              deletedInSlice: 0,
+              remainingRows: 0,
+              hasMore: false
+            });
+          }
+          const formattedErr = await formatSupabaseEndpointError(srcCheck.error, sourceSlot.label, sourceUrl);
+          return res.status(500).json({
+            success: false,
+            table: def.table,
+            message: `Source check failed on ${def.table}: ${formattedErr}`
+          });
+        }
+
+        const tgtCountRes = await withSupabaseRetry(
+          () => targetClient.from(def.table).select('*', { count: 'exact', head: true }),
+          2,
+          400
+        );
+        if (tgtCountRes.error) {
+          const isMissing =
+            tgtCountRes.error.code === 'PGRST205' ||
+            tgtCountRes.error.code === '42P01' ||
+            tgtCountRes.error.message?.includes('does not exist');
+          if (!def.required || isMissing) {
+            return res.status(200).json({
+              success: true,
+              table: def.table,
+              skipped: true,
+              deletedInSlice: 0,
+              remainingRows: 0,
+              hasMore: false
+            });
+          }
+          const formattedErr = await formatSupabaseEndpointError(tgtCountRes.error, targetSlot.label, targetUrl);
+          return res.status(500).json({
+            success: false,
+            table: def.table,
+            message: `Clear check error on ${def.table}: ${formattedErr}`
+          });
+        }
+
+        const existingTargetRows = tgtCountRes.count ?? 0;
+        if (existingTargetRows === 0) {
+          return res.status(200).json({
+            success: true,
+            table: def.table,
+            skipped: false,
+            deletedInSlice: 0,
+            remainingRows: 0,
+            hasMore: false
+          });
+        }
+
+        // Fast full-table clear when target has <= 2,500 rows
+        if (existingTargetRows <= 2500) {
+          const fullDel = await withSupabaseRetry(
+            () => targetClient.from(def.table).delete().not(def.conflictCol, 'is', null),
+            2,
+            400
+          );
+          if (!fullDel.error) {
+            return res.status(200).json({
+              success: true,
+              table: def.table,
+              skipped: false,
+              deletedInSlice: existingTargetRows,
+              remainingRows: 0,
+              hasMore: false
+            });
+          }
+        }
+
+        // Safe batched clear (prevents 3s statement timeout and 414 URI Too Long)
+        const keysRes = await withSupabaseRetry(
+          () => targetClient.from(def.table).select(def.conflictCol).limit(1200),
+          3,
+          400
+        );
+        if (keysRes.error) {
+          const formattedErr = await formatSupabaseEndpointError(keysRes.error, targetSlot.label, targetUrl);
+          return res.status(500).json({
+            success: false,
+            table: def.table,
+            message: `Clear read error on ${def.table}: ${formattedErr}`
+          });
+        }
+
+        const rawKeys = Array.isArray(keysRes.data)
+          ? keysRes.data.map((r: any) => r?.[def.conflictCol]).filter((v: any) => v !== null && v !== undefined)
+          : [];
+        if (rawKeys.length === 0) {
+          return res.status(200).json({
+            success: true,
+            table: def.table,
+            skipped: false,
+            deletedInSlice: 0,
+            remainingRows: 0,
+            hasMore: false
+          });
+        }
+
+        // Pack keys so encoded query string stays strictly under ~3,600 bytes per delete request
+        const subChunks: any[][] = [];
+        let curChunk: any[] = [];
+        let curUrlBytes = 0;
+        for (const k of rawKeys) {
+          const estBytes = encodeURIComponent(String(k)).length + 3;
+          if (curChunk.length > 0 && (curChunk.length >= 100 || curUrlBytes + estBytes > 3600)) {
+            subChunks.push(curChunk);
+            curChunk = [];
+            curUrlBytes = 0;
+          }
+          curChunk.push(k);
+          curUrlBytes += estBytes;
+        }
+        if (curChunk.length > 0) subChunks.push(curChunk);
+
+        for (let i = 0; i < subChunks.length; i += 2) {
+          const pair = subChunks.slice(i, i + 2);
+          const delResults = await Promise.all(
+            pair.map((chunk) =>
+              withSupabaseRetry(
+                () => targetClient.from(def.table).delete().in(def.conflictCol, chunk),
+                3,
+                400
+              )
+            )
+          );
+          const failedDel = delResults.find((r) => r.error);
+          if (failedDel?.error) {
+            const formattedErr = await formatSupabaseEndpointError(failedDel.error, targetSlot.label, targetUrl);
+            return res.status(500).json({
+              success: false,
+              table: def.table,
+              message: `Clear error on ${def.table}: ${formattedErr}`
+            });
+          }
+        }
+
+        const remainingAfter = Math.max(0, existingTargetRows - rawKeys.length);
+        return res.status(200).json({
+          success: true,
+          table: def.table,
+          skipped: false,
+          deletedInSlice: rawKeys.length,
+          remainingRows: remainingAfter,
+          hasMore: existingTargetRows > rawKeys.length || rawKeys.length >= 1200
         });
       }
 
@@ -1013,11 +1206,23 @@ export default async function handler(req: any, res: any) {
           totalRows = cnt.count ?? null;
         }
 
-        let readRes = await withSupabaseRetry(
-          () => sourceClient.from(def.table).select('*').range(offset, offset + limit - 1),
-          3,
-          500
-        );
+        const readSliceOrdered = (start: number, end: number, ordered: boolean) =>
+          withSupabaseRetry(
+            () => {
+              let q = sourceClient.from(def.table).select('*');
+              if (ordered) q = q.order(def.conflictCol, { ascending: true });
+              return q.range(start, end);
+            },
+            3,
+            500
+          );
+
+        let useOrdered = true;
+        let readRes = await readSliceOrdered(offset, offset + limit - 1, true);
+        if (readRes.error && (readRes.error.code === '42703' || readRes.error.message?.includes('column'))) {
+          useOrdered = false;
+          readRes = await readSliceOrdered(offset, offset + limit - 1, false);
+        }
 
         // Adaptive smaller-slice recovery if full range fails with a transient payload/socket drop
         let effectiveSliceLimit = limit;
@@ -1025,11 +1230,7 @@ export default async function handler(req: any, res: any) {
           const hostCheck = await checkSupabaseHostReachable(sourceUrl);
           if (hostCheck.ok && limit > 100) {
             effectiveSliceLimit = 100;
-            readRes = await withSupabaseRetry(
-              () => sourceClient.from(def.table).select('*').range(offset, offset + effectiveSliceLimit - 1),
-              2,
-              500
-            );
+            readRes = await readSliceOrdered(offset, offset + effectiveSliceLimit - 1, useOrdered);
           }
         }
 
@@ -1149,7 +1350,7 @@ export default async function handler(req: any, res: any) {
         await saveClusterStateToCloud(cluster);
         return res.status(200).json({
           success: true,
-          message: `Migration to ${targetSlot.label} completed. Active/Paused server states were NOT changed automatically — use Activate / Pause whenever you are ready.`
+          message: `Transfer & replace to ${targetSlot.label} completed. Active/Paused server states were NOT changed automatically — use Activate / Pause whenever you are ready.`
         });
       }
 

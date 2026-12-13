@@ -61,7 +61,7 @@ interface ServerSlotView {
 interface MigrationTableProgress {
   table: string;
   label: string;
-  status: 'pending' | 'checking' | 'copying' | 'done' | 'skipped' | 'error';
+  status: 'pending' | 'checking' | 'clearing' | 'copying' | 'done' | 'skipped' | 'error';
   rowsCopied: number;
   totalRows: number;
   error?: string;
@@ -510,18 +510,102 @@ export default function DualServerFailoverPanel({
       });
       let grandTotalCopied = 0;
 
+      const srcLedger = pre.data?.summary?.sourceLedgerCount;
+      const tgtLedger = pre.data?.summary?.targetLedgerCount;
+      const countNote =
+        typeof srcLedger === 'number' && typeof tgtLedger === 'number'
+          ? ` (Production Ledger: ${srcLedger.toLocaleString()} replacing ${tgtLedger.toLocaleString()} rows)`
+          : '';
+
       setMigrationJob({
         ...jobState,
         status: 'migrating',
-        message: `Pre-flight passed. Copying all 12 tables to ${targetLabel}...`,
+        message: `Pre-flight passed${countNote}. Replacing all 12 tables on ${targetLabel}...`,
         tables: [...tablesState]
       });
 
-      // Phase 2: Copy each table sequentially in serverless-safe 400-row slices
+      // Phase 2: Replace each table sequentially (clear target -> copy all source rows in deterministic slices)
       for (let idx = 0; idx < tablesState.length; idx++) {
         const tbl = tablesState[idx];
         if (tbl.status === 'skipped') continue;
 
+        // 2a. Clear existing target rows for this table so target becomes an exact clean mirror
+        tablesState = tablesState.map((item, i) =>
+          i === idx ? { ...item, status: 'clearing' } : item
+        );
+        setMigrationJob({
+          ...jobState,
+          status: 'migrating',
+          currentTable: tbl.label,
+          totalRowsCopied: grandTotalCopied,
+          message: `Clearing old ${tbl.label} rows on ${targetLabel} before transfer...`,
+          tables: [...tablesState]
+        });
+
+        let skipped = false;
+        while (true) {
+          const clearRes = await safeFetchJson('/api/supabase-failover/migrate-table', {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({
+              phase: 'clear',
+              sourceServerId,
+              targetServerId,
+              table: tbl.table
+            })
+          });
+
+          if (!clearRes.ok || !clearRes.data?.success) {
+            const errMsg = clearRes.data?.message || `Failed clearing old ${tbl.table} rows`;
+            tablesState = tablesState.map((item, i) =>
+              i === idx ? { ...item, status: 'error', error: errMsg } : item
+            );
+            setMigrationJob({
+              ...jobState,
+              status: 'failed',
+              completedAt: new Date().toISOString(),
+              totalRowsCopied: grandTotalCopied,
+              error: errMsg,
+              message: 'Migration stopped safely. Active/Paused server states were NOT changed.',
+              tables: [...tablesState]
+            });
+            return;
+          }
+
+          if (clearRes.data.skipped) {
+            skipped = true;
+            break;
+          }
+
+          const rem = Number(clearRes.data.remainingRows) || 0;
+          if (clearRes.data.hasMore) {
+            setMigrationJob({
+              ...jobState,
+              status: 'migrating',
+              currentTable: tbl.label,
+              totalRowsCopied: grandTotalCopied,
+              message: `Replacing ${tbl.label} on ${targetLabel} (${rem.toLocaleString()} old rows remaining)...`,
+              tables: [...tablesState]
+            });
+            continue;
+          }
+          break;
+        }
+
+        if (skipped) {
+          tablesState = tablesState.map((item, i) =>
+            i === idx ? { ...item, status: 'skipped', rowsCopied: 0, totalRows: 0 } : item
+          );
+          setMigrationJob({
+            ...jobState,
+            status: 'migrating',
+            totalRowsCopied: grandTotalCopied,
+            tables: [...tablesState]
+          });
+          continue;
+        }
+
+        // 2b. Copy fresh ordered slices from source to target
         tablesState = tablesState.map((item, i) =>
           i === idx ? { ...item, status: 'copying' } : item
         );
@@ -537,7 +621,6 @@ export default function DualServerFailoverPanel({
         let offset = 0;
         let tableTotal = 0;
         let tableCopied = 0;
-        let skipped = false;
 
         while (true) {
           const sliceRes = await safeFetchJson('/api/supabase-failover/migrate-table', {
@@ -1044,15 +1127,20 @@ export default function DualServerFailoverPanel({
           {isThisMigratePending && (
             <div className="rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 p-3 space-y-2 text-xs">
               <p className="font-semibold text-blue-950 dark:text-blue-200">
-                Copy all 12 tables (production data, orders, yarn, stocks, users, settings, logos & logs) from {shortName} to {targetShortName}? Active/Paused server status will NOT change automatically.
+                Transfer &amp; replace all 12 tables: <strong>{shortName} ({slot.isActive ? 'Active' : 'Paused'})</strong> &rarr; <strong>{targetShortName} ({otherSlot.isActive ? 'Active' : 'Paused'})</strong>? Existing rows on {targetShortName} will be replaced with {shortName}&apos;s data. Active/Paused server status will NOT change automatically.
               </p>
+              {!slot.isActive && otherSlot.isActive && (
+                <div className="rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/60 px-2.5 py-2 text-[11px] font-medium text-amber-900 dark:text-amber-200">
+                  Caution: <strong>{targetShortName}</strong> is currently <strong>ACTIVE</strong> with live data. This will overwrite {targetShortName} using {shortName} (Paused). To back up live data from {targetShortName} to {shortName} instead, cancel and click <strong>Migrate {targetShortName} &rarr; {shortName}</strong> on {targetShortName}&apos;s card.
+                </div>
+              )}
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => executeStartMigration(slot.id, otherSlot.id)}
                   className="rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
                 >
-                  Start Full Migration
+                  Confirm {shortName} &rarr; {targetShortName}
                 </button>
                 <button
                   type="button"
@@ -1118,7 +1206,7 @@ export default function DualServerFailoverPanel({
             title={
               !isConfigured || !otherConfigured
                 ? 'Configure both Server 1 and Server 2 credentials first'
-                : `Copy all 12 tables from ${shortName} to ${targetShortName}`
+                : `Transfer & replace all 12 tables from ${shortName} into ${targetShortName}`
             }
             className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
           >
@@ -1127,7 +1215,7 @@ export default function DualServerFailoverPanel({
             ) : (
               <ArrowRightLeft className="h-3.5 w-3.5" />
             )}
-            <span>Migrate Data to {targetShortName}</span>
+            <span>Migrate {shortName} &rarr; {targetShortName}</span>
           </button>
         </div>
       </div>
@@ -1282,7 +1370,7 @@ export default function DualServerFailoverPanel({
                     {t.status === 'done' && (
                       <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     )}
-                    {(t.status === 'copying' || t.status === 'checking') && (
+                    {(t.status === 'copying' || t.status === 'checking' || t.status === 'clearing') && (
                       <Loader2 className="h-4 w-4 text-blue-600 dark:text-blue-400 animate-spin shrink-0" />
                     )}
                     {t.status === 'error' && (
@@ -1307,13 +1395,15 @@ export default function DualServerFailoverPanel({
                       ? 'Optional · Skipped'
                       : t.status === 'done'
                         ? `${t.rowsCopied.toLocaleString()} rows`
-                        : t.status === 'copying'
-                          ? `${t.rowsCopied.toLocaleString()} / ${t.totalRows.toLocaleString()}`
-                          : t.status === 'checking'
-                            ? 'Verifying...'
-                            : t.status === 'error'
-                              ? 'Error'
-                              : 'Waiting'}
+                        : t.status === 'clearing'
+                          ? 'Replacing old data...'
+                          : t.status === 'copying'
+                            ? `${t.rowsCopied.toLocaleString()} / ${t.totalRows.toLocaleString()}`
+                            : t.status === 'checking'
+                              ? 'Verifying...'
+                              : t.status === 'error'
+                                ? 'Error'
+                                : 'Waiting'}
                   </div>
                 </div>
               ))}
