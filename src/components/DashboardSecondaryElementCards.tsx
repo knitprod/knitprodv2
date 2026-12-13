@@ -188,9 +188,9 @@ export default function DashboardSecondaryElementCards({ filterState }: Dashboar
       { key: 'esl-extension', name: 'ESL-Extension', label: 'ESL-Extension', matchKeys: ['esl-extension', 'esl extension', 'esl-ext', 'esl'] },
     ];
 
-    const hasEslExt1 = inHouseRows.some(r => isRecordMatchingFloor(r, 'ESL-EXT-1'));
-    const activeUnits = hasEslExt1
-      ? [...standardUnits, { key: 'esl-ext-1', name: 'ESL-EXT-1', label: 'ESL-EXT-1', matchKeys: ['esl-ext-1', 'esl-ext-1'] }]
+    const hasEslExt2 = inHouseRows.some(r => isRecordMatchingFloor(r, 'ESL-EXT-2'));
+    const activeUnits = hasEslExt2
+      ? [...standardUnits, { key: 'esl-ext-2', name: 'ESL-EXT-2', label: 'ESL-EXT-2', matchKeys: ['esl-ext-2', 'esl-ext-1'] }]
       : standardUnits;
 
     const result: SecondaryElementMetric[] = [];
@@ -217,8 +217,8 @@ export default function DashboardSecondaryElementCards({ filterState }: Dashboar
         if (u.key === 'esl-extension') {
           return isRecordMatchingFloor(r, 'ESL-Extension');
         }
-        if (u.key === 'esl-ext-1') {
-          return isRecordMatchingFloor(r, 'ESL-EXT-1');
+        if (u.key === 'esl-ext-2') {
+          return isRecordMatchingFloor(r, 'ESL-EXT-2');
         }
 
         return u.matchKeys.some(k => floor === k || unit === k || floor.includes(k) || unit.includes(k) || isRecordMatchingFloor(r, u.name));
@@ -375,7 +375,7 @@ export default function DashboardSecondaryElementCards({ filterState }: Dashboar
           </span>
           <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-white text-[#C8681B] shadow-xs">
             <Sparkles className="w-3.5 h-3.5" />
-            {isUnitSelected ? `${selectedUnitName} (7-Day Trend)` : '6 In-House Units'}
+            {isUnitSelected ? `${selectedUnitName} (7-Day Trend)` : `${elementData.length || 6} In-House Units`}
           </span>
         </div>
       </div>

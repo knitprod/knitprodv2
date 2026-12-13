@@ -143,7 +143,7 @@ const AVAILABLE_UNITS = [
   'Auto Stripe',
   'EFL-Extension',
   'ESL-Extension',
-  'ESL-EXT-1',
+  'ESL-EXT-2',
   'Sub-Contact'
 ];
 
@@ -172,7 +172,7 @@ export const INITIAL_USERS: UserRecord[] = [
     uid: 'EKL001',
     password: 'AskRaihan@123',
     department: 'Knitting',
-    assignedUnits: ['EKL', 'EFL', 'EFL-2', 'Auto Stripe', 'EFL-Extension', 'ESL-Extension', 'Sub-Contact', 'ESL-EXT-1'],
+    assignedUnits: ['EKL', 'EFL', 'EFL-2', 'Auto Stripe', 'EFL-Extension', 'ESL-Extension', 'Sub-Contact', 'ESL-EXT-2'],
     assignedBuyers: [...DEFAULT_INITIAL_BUYERS],
     permission: 'Read / Write',
     status: 'Active',

@@ -10,6 +10,7 @@
  * Zero relative imports or static JSON imports so Vercel Node.js ESM always runs cleanly.
  */
 
+import dns from 'dns/promises';
 import zlib from 'zlib';
 import { createClient } from '@supabase/supabase-js';
 
@@ -389,6 +390,74 @@ function isSupabasePermissionDeniedError(err: any): boolean {
   return code === '42501' || msg.includes('permission denied');
 }
 
+function isTransientNetworkError(err: any): boolean {
+  if (!err) return false;
+  const combined = `${err?.message || ''} ${err?.details || ''} ${err?.cause?.message || ''} ${err?.cause?.code || ''} ${err?.code || ''}`.toLowerCase();
+  return (
+    combined.includes('fetch failed') ||
+    combined.includes('enotfound') ||
+    combined.includes('econnreset') ||
+    combined.includes('econnrefused') ||
+    combined.includes('etimedout') ||
+    combined.includes('eai_again') ||
+    combined.includes('und_err') ||
+    combined.includes('proxy response') ||
+    combined.includes('socket') ||
+    combined.includes('abort') ||
+    combined.includes('network') ||
+    combined.includes('timeout') ||
+    combined.includes('502') ||
+    combined.includes('503') ||
+    combined.includes('504')
+  );
+}
+
+async function checkSupabaseHostReachable(rawUrl: string): Promise<{ ok: boolean; dnsError?: string }> {
+  try {
+    const parsed = new URL(rawUrl);
+    await dns.lookup(parsed.hostname);
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, dnsError: err?.code || err?.message || 'DNS_LOOKUP_FAILED' };
+  }
+}
+
+async function formatSupabaseEndpointError(err: any, serverLabel: string, url: string): Promise<string> {
+  if (isTransientNetworkError(err)) {
+    const hostCheck = await checkSupabaseHostReachable(url);
+    if (!hostCheck.ok) {
+      return `Cannot reach ${serverLabel} (${url}) — hostname does not resolve (${hostCheck.dnsError}). Confirm the Supabase project is Active (not paused/deleted in the Supabase Dashboard) and verify its exact Project URL.`;
+    }
+    return `Network connection failed talking to ${serverLabel} (${url}): ${err?.message || 'Request timed out'}. Check that the Supabase project is active and retry.`;
+  }
+  return err?.message || `Error communicating with ${serverLabel}`;
+}
+
+async function withSupabaseRetry<T extends { error?: any }>(
+  op: () => PromiseLike<T>,
+  attempts: number = 3,
+  baseDelayMs: number = 500
+): Promise<T> {
+  let lastResult: T | null = null;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await op();
+      lastResult = res;
+      if (!res?.error) return res;
+      if (!isTransientNetworkError(res.error) || i === attempts - 1) {
+        return res;
+      }
+    } catch (err: any) {
+      lastResult = { error: { message: err?.message || String(err), details: String(err?.stack || '') } } as T;
+      if (!isTransientNetworkError(err) || i === attempts - 1) {
+        return lastResult;
+      }
+    }
+    await new Promise((r) => setTimeout(r, baseDelayMs * (i + 1)));
+  }
+  return lastResult!;
+}
+
 function parseJsonBody(req: any): Record<string, any> {
   if (!req || req.body == null) return {};
   if (Buffer.isBuffer(req.body)) {
@@ -629,26 +698,44 @@ export default async function handler(req: any, res: any) {
         });
       }
 
+      const hostReach = await checkSupabaseHostReachable(testUrl);
+      if (!hostReach.ok) {
+        return res.status(200).json({
+          success: false,
+          readyCount: 0,
+          totalRequired: MIGRATION_TABLES.filter((t) => t.required).length,
+          missingTables: [{ table: 'production_ledger', error: `DNS lookup failed (${hostReach.dnsError})` }],
+          message: `Cannot reach ${slot.label} (${testUrl}) — hostname does not resolve (${hostReach.dnsError}). Confirm the project is active (not paused/deleted) in Supabase Dashboard and verify the Project URL.`
+        });
+      }
+
       const tempClient = createClient(testUrl, testKey, {
         auth: { persistSession: false, autoRefreshToken: false }
       });
       const requiredTables = MIGRATION_TABLES.filter((t) => t.required);
       const results = await Promise.all(
         requiredTables.map(async (def) => {
-          const { count, error } = await tempClient
-            .from(def.table)
-            .select('*', { count: 'exact', head: true });
+          const { count, error } = await withSupabaseRetry(
+            () => tempClient.from(def.table).select('*', { count: 'exact', head: true }),
+            2,
+            400
+          );
           return {
             table: def.table,
             ok: !error,
             count: count ?? 0,
-            error: error?.message || null
+            error: error?.message || null,
+            rawError: error || null
           };
         })
       );
 
       const readyTables = results.filter((r) => r.ok);
       const missingTables = results.filter((r) => !r.ok);
+      let failMessage = missingTables[0]?.error || 'Check URL, Key, and SQL permissions.';
+      if (readyTables.length === 0 && missingTables[0]?.rawError) {
+        failMessage = await formatSupabaseEndpointError(missingTables[0].rawError, slot.label, testUrl);
+      }
 
       return res.status(200).json({
         success: readyTables.length > 0,
@@ -660,7 +747,7 @@ export default async function handler(req: any, res: any) {
             ? `Connected to ${slot.label}! All ${readyTables.length}/${requiredTables.length} tables verified and ready.`
             : readyTables.length > 0
               ? `Connected to ${slot.label} (${readyTables.length}/${requiredTables.length} tables ready). Missing: ${missingTables.map((m) => m.table).join(', ')}.`
-              : `Connection or permission check failed on ${slot.label}: ${missingTables[0]?.error || 'Check URL, Key, and SQL permissions.'}`
+              : failMessage
       });
     }
 
@@ -763,17 +850,81 @@ export default async function handler(req: any, res: any) {
         });
       }
 
+      const sourceUrl = sanitizeSupabaseUrl(sourceSlot.supabaseUrl) || sourceSlot.supabaseUrl;
+      const targetUrl = sanitizeSupabaseUrl(targetSlot.supabaseUrl) || targetSlot.supabaseUrl;
+
       if (phase === 'preflight') {
-        const targetClient = createClient(targetSlot.supabaseUrl, targetSlot.supabaseKey, {
+        const [sourceHost, targetHost] = await Promise.all([
+          checkSupabaseHostReachable(sourceUrl),
+          checkSupabaseHostReachable(targetUrl)
+        ]);
+
+        if (!sourceHost.ok) {
+          return res.status(200).json({
+            success: false,
+            checks: MIGRATION_TABLES.map((def, idx) => ({
+              table: def.table,
+              label: def.label,
+              required: def.required,
+              ok: idx !== 0,
+              skipped: !def.required,
+              error: idx === 0 ? `Source server unreachable (${sourceHost.dnsError})` : null
+            })),
+            message: `Cannot reach ${sourceSlot.label} (${sourceUrl}) — hostname does not resolve (${sourceHost.dnsError}). Confirm ${sourceSlot.label} is active (not paused/deleted) in Supabase Dashboard and verify its Project URL.`
+          });
+        }
+
+        if (!targetHost.ok) {
+          return res.status(200).json({
+            success: false,
+            checks: MIGRATION_TABLES.map((def, idx) => ({
+              table: def.table,
+              label: def.label,
+              required: def.required,
+              ok: idx !== 0,
+              skipped: !def.required,
+              error: idx === 0 ? `Target server unreachable (${targetHost.dnsError})` : null
+            })),
+            message: `Cannot reach ${targetSlot.label} (${targetUrl}) — hostname does not resolve (${targetHost.dnsError}). Confirm ${targetSlot.label} is active (not paused/deleted) in Supabase Dashboard and verify its Project URL.`
+          });
+        }
+
+        const sourceClient = createClient(sourceUrl, sourceSlot.supabaseKey, {
+          auth: { persistSession: false, autoRefreshToken: false }
+        });
+        const targetClient = createClient(targetUrl, targetSlot.supabaseKey, {
           auth: { persistSession: false, autoRefreshToken: false }
         });
 
+        // Verify source server connectivity & primary table readability BEFORE starting copy
+        const sourceProbe = await withSupabaseRetry(
+          () => sourceClient.from('production_ledger').select('*', { count: 'exact', head: true }).limit(1),
+          2,
+          400
+        );
+        if (sourceProbe.error && isTransientNetworkError(sourceProbe.error)) {
+          const msg = await formatSupabaseEndpointError(sourceProbe.error, sourceSlot.label, sourceUrl);
+          return res.status(200).json({
+            success: false,
+            checks: MIGRATION_TABLES.map((def, idx) => ({
+              table: def.table,
+              label: def.label,
+              required: def.required,
+              ok: idx !== 0,
+              skipped: !def.required,
+              error: idx === 0 ? msg : null
+            })),
+            message: msg
+          });
+        }
+
         const checks = await Promise.all(
           MIGRATION_TABLES.map(async (def) => {
-            const { error } = await targetClient
-              .from(def.table)
-              .select('*', { count: 'exact', head: true })
-              .limit(1);
+            const { error } = await withSupabaseRetry(
+              () => targetClient.from(def.table).select('*', { count: 'exact', head: true }).limit(1),
+              2,
+              400
+            );
             if (!error) {
               return { table: def.table, label: def.label, required: def.required, ok: true, skipped: false, error: null };
             }
@@ -786,25 +937,35 @@ export default async function handler(req: any, res: any) {
             if (!def.required) {
               return { table: def.table, label: def.label, required: false, ok: true, skipped: true, error: null };
             }
+            const errMsg = isPerm
+              ? 'Permission denied (run GRANT SQL)'
+              : isMissing
+                ? 'Table missing on target server'
+                : isTransientNetworkError(error)
+                  ? await formatSupabaseEndpointError(error, targetSlot.label, targetUrl)
+                  : error.message;
             return {
               table: def.table,
               label: def.label,
               required: true,
               ok: false,
               skipped: false,
-              error: isPerm ? 'Permission denied (run GRANT SQL)' : isMissing ? 'Table missing on target server' : error.message
+              error: errMsg
             };
           })
         );
 
         const missingRequired = checks.filter((c) => !c.ok);
+        const firstNetErr = missingRequired.find((m) => m.error?.startsWith('Cannot reach') || m.error?.startsWith('Network connection'));
         return res.status(200).json({
           success: missingRequired.length === 0,
           checks,
           message:
             missingRequired.length === 0
-              ? `Pre-flight passed on ${targetSlot.label}. Starting table copy...`
-              : `Target server is missing or denying access to: ${missingRequired.map((m) => m.table).join(', ')}. Copy & run the 12-Table Setup SQL in ${targetSlot.label}'s SQL Editor first.`
+              ? `Pre-flight passed on ${sourceSlot.label} & ${targetSlot.label}. Starting table copy...`
+              : firstNetErr?.error
+                ? firstNetErr.error
+                : `Target server is missing or denying access to: ${missingRequired.map((m) => m.table).join(', ')}. Copy & run the 12-Table Setup SQL in ${targetSlot.label}'s SQL Editor first.`
         });
       }
 
@@ -818,16 +979,20 @@ export default async function handler(req: any, res: any) {
         const offset = Math.max(0, Math.floor(Number(body.offset) || 0));
         const limit = Math.max(50, Math.min(500, Math.floor(Number(body.limit) || 400)));
 
-        const sourceClient = createClient(sourceSlot.supabaseUrl, sourceSlot.supabaseKey, {
+        const sourceClient = createClient(sourceUrl, sourceSlot.supabaseKey, {
           auth: { persistSession: false, autoRefreshToken: false }
         });
-        const targetClient = createClient(targetSlot.supabaseUrl, targetSlot.supabaseKey, {
+        const targetClient = createClient(targetUrl, targetSlot.supabaseKey, {
           auth: { persistSession: false, autoRefreshToken: false }
         });
 
         let totalRows: number | null = null;
         if (offset === 0) {
-          const cnt = await sourceClient.from(def.table).select('*', { count: 'exact', head: true });
+          const cnt = await withSupabaseRetry(
+            () => sourceClient.from(def.table).select('*', { count: 'exact', head: true }),
+            2,
+            400
+          );
           if (cnt.error) {
             const isMissing =
               cnt.error.code === 'PGRST205' ||
@@ -848,10 +1013,27 @@ export default async function handler(req: any, res: any) {
           totalRows = cnt.count ?? null;
         }
 
-        const { data, error } = await sourceClient
-          .from(def.table)
-          .select('*')
-          .range(offset, offset + limit - 1);
+        let readRes = await withSupabaseRetry(
+          () => sourceClient.from(def.table).select('*').range(offset, offset + limit - 1),
+          3,
+          500
+        );
+
+        // Adaptive smaller-slice recovery if full range fails with a transient payload/socket drop
+        let effectiveSliceLimit = limit;
+        if (readRes.error && isTransientNetworkError(readRes.error)) {
+          const hostCheck = await checkSupabaseHostReachable(sourceUrl);
+          if (hostCheck.ok && limit > 100) {
+            effectiveSliceLimit = 100;
+            readRes = await withSupabaseRetry(
+              () => sourceClient.from(def.table).select('*').range(offset, offset + effectiveSliceLimit - 1),
+              2,
+              500
+            );
+          }
+        }
+
+        const { data, error } = readRes;
 
         if (error) {
           const isMissing =
@@ -869,10 +1051,11 @@ export default async function handler(req: any, res: any) {
               hasMore: false
             });
           }
+          const formattedErr = await formatSupabaseEndpointError(error, sourceSlot.label, sourceUrl);
           return res.status(500).json({
             success: false,
             table: def.table,
-            message: `Read error on ${def.table}: ${error.message}`
+            message: `Read error on ${def.table}: ${formattedErr}`
           });
         }
 
@@ -904,32 +1087,52 @@ export default async function handler(req: any, res: any) {
           await recordServerEgressBytesCloud(sourceSlot.id, estimateWireEgressBytes(rawBatch));
         } catch {}
 
-        const UPSERT_CHUNK = 200;
-        for (let i = 0; i < batch.length; i += UPSERT_CHUNK) {
-          const chunk = batch.slice(i, i + UPSERT_CHUNK);
-          let { error: upsertErr } = await targetClient
-            .from(def.table)
-            .upsert(chunk, { onConflict: def.conflictCol });
+        const writeChunk = async (chunk: any[]): Promise<any> => {
+          let { error: upsertErr } = await withSupabaseRetry(
+            () => targetClient.from(def.table).upsert(chunk, { onConflict: def.conflictCol }),
+            3,
+            500
+          );
 
           if (upsertErr && def.table === 'activity_logs') {
             const cleanChunk = chunk.map(({ id: _omitId, ...rest }) => rest);
-            const retry = await targetClient.from(def.table).insert(cleanChunk);
+            const retry = await withSupabaseRetry(() => targetClient.from(def.table).insert(cleanChunk), 2, 400);
             upsertErr = retry.error;
-          } else if (upsertErr && def.conflictCol !== 'id') {
-            const retry = await targetClient.from(def.table).upsert(chunk);
+          } else if (upsertErr && def.conflictCol !== 'id' && !isTransientNetworkError(upsertErr)) {
+            const retry = await withSupabaseRetry(() => targetClient.from(def.table).upsert(chunk), 2, 400);
             upsertErr = retry.error;
+          }
+          return upsertErr || null;
+        };
+
+        const UPSERT_CHUNK = 200;
+        for (let i = 0; i < batch.length; i += UPSERT_CHUNK) {
+          const chunk = batch.slice(i, i + UPSERT_CHUNK);
+          let upsertErr = await writeChunk(chunk);
+
+          // Split chunk down to 50 rows if transient network drop occurred on large upsert
+          if (upsertErr && isTransientNetworkError(upsertErr) && chunk.length > 50) {
+            upsertErr = null;
+            for (let j = 0; j < chunk.length; j += 50) {
+              const subErr = await writeChunk(chunk.slice(j, j + 50));
+              if (subErr) {
+                upsertErr = subErr;
+                break;
+              }
+            }
           }
 
           if (upsertErr) {
+            const formattedErr = await formatSupabaseEndpointError(upsertErr, targetSlot.label, targetUrl);
             return res.status(500).json({
               success: false,
               table: def.table,
-              message: `Write error on ${def.table}: ${upsertErr.message}`
+              message: `Write error on ${def.table}: ${formattedErr}`
             });
           }
         }
 
-        const hasMore = rawBatch.length >= limit;
+        const hasMore = rawBatch.length >= effectiveSliceLimit;
         return res.status(200).json({
           success: true,
           table: def.table,

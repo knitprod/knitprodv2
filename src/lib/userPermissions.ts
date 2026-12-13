@@ -13,7 +13,7 @@ export const ALL_FACTORY_FLOORS: string[] = [
   'Auto Stripe',
   'EFL-Extension',
   'ESL-Extension',
-  'ESL-EXT-1',
+  'ESL-EXT-2',
   'Sub-Contact'
 ];
 
@@ -29,7 +29,7 @@ export const normalizeFloorKey = (floor: string): string => {
   if (clean === 'autostripe') return 'Auto Stripe';
   if (clean === 'extension' || clean === 'eflextension' || clean === 'eflext' || clean === 'eflextn') return 'EFL-Extension';
   if (clean === 'eslextension' || clean === 'eslext' || clean === 'eslextn' || clean === 'esl') return 'ESL-Extension';
-  if (clean === 'eslext1' || clean === 'eslextension1') return 'ESL-EXT-1';
+  if (clean === 'eslext2' || clean === 'eslextension2' || clean === 'eslext1' || clean === 'eslextension1') return 'ESL-EXT-2';
   if (clean === 'subcontact' || clean === 'sub' || clean === 'subcontract') return 'Sub-Contact';
 
   // Check configured units directly from unitStore (avoiding circular call into getAllFactoryFloors)

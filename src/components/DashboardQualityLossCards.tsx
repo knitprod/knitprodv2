@@ -80,7 +80,8 @@ const formatShortDate = (dateStr: string) => {
 const formatUnitLabel = (name: string): string => {
   const n = (name || '').trim().toLowerCase();
   if (n.includes('sub')) return 'Sub-Contact';
-  if (n.includes('esl-ext-1') || n.includes('esl ext 1') || n.replace(/[-_\s]/g, '') === 'eslext1' || n.replace(/[-_\s]/g, '') === 'eslextension1') return 'ESL-EXT-1';
+  const clean = n.replace(/[-_\s]/g, '');
+  if (n.includes('esl-ext-2') || n.includes('esl ext 2') || n.includes('esl-ext-1') || n.includes('esl ext 1') || clean === 'eslext2' || clean === 'eslextension2' || clean === 'eslext1' || clean === 'eslextension1') return 'ESL-EXT-2';
   if (n.includes('esl')) return 'ESL-Extension';
   if (n.includes('auto')) return 'Auto-Stripe';
   if (n === 'extension' || n.includes('efl-ext') || n.includes('eflextension')) return 'Extension';
@@ -381,7 +382,7 @@ export default function DashboardQualityLossCards({ filterState }: DashboardQual
         const rawName = (r.floor || r.unit || '').trim();
         if (!rawName) return;
         const clean = rawName.toLowerCase().replace(/[-_\s.]+/g, '');
-        const name = (clean === 'eslext1' || clean === 'eslextension1') ? 'ESL-EXT-1' : rawName.toUpperCase();
+        const name = (clean === 'eslext2' || clean === 'eslextension2' || clean === 'eslext1' || clean === 'eslextension1') ? 'ESL-EXT-2' : rawName.toUpperCase();
         if (!remainingGroups[name]) remainingGroups[name] = [];
         remainingGroups[name].push(r);
       });

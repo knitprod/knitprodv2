@@ -398,7 +398,7 @@ export const GlobalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         ? SupabaseSync.fetchSettings(forceRefresh).catch(() => null)
         : Promise.resolve(null);
 
-      // Hydrate unitStore (factory_units such as ESL-EXT-1) for ALL users even if they lack Settings tab access
+      // Hydrate unitStore (factory_units such as ESL-EXT-2) for ALL users even if they lack Settings tab access
       supabaseSettingsPromise.then(remoteSettings => {
         if (remoteSettings?.unitConfigs && Array.isArray(remoteSettings.unitConfigs) && remoteSettings.unitConfigs.length > 0) {
           const normalized: UnitThresholdConfig[] = remoteSettings.unitConfigs.map((u: any, idx: number) => ({

@@ -1718,7 +1718,8 @@ export default function App() {
                       'auto-stripe': 'Auto Stripe',
                       'efl-ext': 'EFL-Extension',
                       'esl-ext': 'ESL-Extension',
-                      'esl-ext-1': 'ESL-EXT-1',
+                      'esl-ext-2': 'ESL-EXT-2',
+                      'esl-ext-1': 'ESL-EXT-2',
                       'sub-contact': 'Sub-Contact'
                     };
                     if (floorId && mapping[floorId]) {

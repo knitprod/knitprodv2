@@ -781,7 +781,7 @@ export function handleDatewiseMissingProductionUpdates(
     };
   }
 
-  // 3. Units List (deduplicated by normalized floor key so ESL-Ext-1 / ESL-EXT-1 never duplicate)
+  // 3. Units List (deduplicated by normalized floor key so ESL-Ext-2 / ESL-EXT-2 / legacy ESL-EXT-1 never duplicate)
   const standardFactoryUnits = [
     'EKL',
     'EFL',
@@ -794,11 +794,17 @@ export function handleDatewiseMissingProductionUpdates(
 
   // Units whose production officially started after the ledger's initial date
   const UNIT_PRODUCTION_START_DATES: Record<string, string> = {
+    eslext2: '2026-11-01',
+    eslextension2: '2026-11-01',
     eslext1: '2026-11-01',
     eslextension1: '2026-11-01'
   };
 
-  const normalizeFloor = (f: string) => (f || '').trim().toLowerCase().replace(/[-_\s]+/g, '');
+  const normalizeFloor = (f: string) => {
+    const clean = (f || '').trim().toLowerCase().replace(/[-_\s]+/g, '');
+    if (clean === 'eslext1' || clean === 'eslextension1') return 'eslext2';
+    return clean;
+  };
 
   const dynamicFloors = Array.isArray(floorsList)
     ? floorsList.map((f: any) => typeof f === 'string' ? f : (f?.name || f?.id || f?.floor || '')).filter(Boolean)
@@ -810,8 +816,9 @@ export function handleDatewiseMissingProductionUpdates(
     if (!trimmed) return;
     const norm = normalizeFloor(trimmed);
     if (!norm) return;
+    const displayName = (norm === 'eslext2' || norm === 'eslextension2') ? 'ESL-EXT-2' : trimmed;
     if (!unitDisplayByNorm.has(norm)) {
-      unitDisplayByNorm.set(norm, trimmed);
+      unitDisplayByNorm.set(norm, displayName);
     }
   };
   standardFactoryUnits.forEach(registerUnit);
@@ -820,7 +827,7 @@ export function handleDatewiseMissingProductionUpdates(
 
   const allUnits = Array.from(unitDisplayByNorm.values());
 
-  // Check if query is targeting a single unit (match longest/most-specific name first so ESL-Ext-1 beats ESL)
+  // Check if query is targeting a single unit (match longest/most-specific name first so ESL-EXT-2 beats ESL)
   const sortedUnitsForMatch = [...allUnits].sort((a, b) => b.length - a.length);
   const targetUnit = sortedUnitsForMatch.find(u => {
     const uLower = u.toLowerCase();
@@ -865,7 +872,7 @@ export function handleDatewiseMissingProductionUpdates(
         (normUnit === 'autostripe' && rFloor.includes('stripe')) ||
         (normUnit === 'eflextension' && (rFloor === 'eflext' || rFloor === 'eflextension')) ||
         (normUnit === 'eslextension' && (rFloor === 'eslext' || rFloor === 'eslextension')) ||
-        ((normUnit === 'eslext1' || normUnit === 'eslextension1') && (rFloor === 'eslext1' || rFloor === 'eslextension1'));
+        ((normUnit === 'eslext2' || normUnit === 'eslextension2') && (rFloor === 'eslext2' || rFloor === 'eslextension2'));
 
       if (isMatch) {
         updatedDatesSet.add(rDate);
@@ -1406,9 +1413,13 @@ export function handleSmartProductionLedgerQuery(
 
   if (isMissingFloorsQuery) {
     const todayRows = effectiveLedger.filter((r: any) => r.date === latestDate);
-    const normKey = (f: string) => String(f || '').trim().toLowerCase().replace(/[-_\s]+/g, '');
+    const normKey = (f: string) => {
+      const clean = String(f || '').trim().toLowerCase().replace(/[-_\s]+/g, '');
+      if (clean === 'eslext1' || clean === 'eslextension1') return 'eslext2';
+      return clean;
+    };
     const updatedFloorSet = new Set(todayRows.map((r: any) => normKey(r.floor)));
-    const UNIT_LAUNCH_DATES: Record<string, string> = { eslext1: '2026-11-01', eslextension1: '2026-11-01' };
+    const UNIT_LAUNCH_DATES: Record<string, string> = { eslext2: '2026-11-01', eslextension2: '2026-11-01', eslext1: '2026-11-01', eslextension1: '2026-11-01' };
     const missingFloors = allFloors.filter(f => {
       const k = normKey(f);
       const startDt = UNIT_LAUNCH_DATES[k];

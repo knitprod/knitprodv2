@@ -406,7 +406,7 @@ export default function DashboardUnitwiseCards({ filterState }: DashboardUnitwis
         const rawName = (r.floor || r.unit || '').trim();
         if (!rawName) return;
         const clean = rawName.toLowerCase().replace(/[-_\s.]+/g, '');
-        const name = (clean === 'eslext1' || clean === 'eslextension1') ? 'ESL-EXT-1' : rawName.toUpperCase();
+        const name = (clean === 'eslext2' || clean === 'eslextension2' || clean === 'eslext1' || clean === 'eslextension1') ? 'ESL-EXT-2' : rawName.toUpperCase();
         if (!remainingGroups[name]) remainingGroups[name] = [];
         remainingGroups[name].push(r);
       });

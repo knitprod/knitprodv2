@@ -18,7 +18,7 @@ export const INITIAL_UNIT_CONFIGS: UnitThresholdConfig[] = [
   { id: 'unit-auto-stripe', unitName: 'Auto Stripe', productionCapacity: 1000, totalMachine: 10, avgProdPerMachine: 120 },
   { id: 'unit-efl-extension', unitName: 'EFL-Extension', productionCapacity: 6620, totalMachine: 38, avgProdPerMachine: 180 },
   { id: 'unit-esl-extension', unitName: 'ESL-Extension', productionCapacity: 7570, totalMachine: 36, avgProdPerMachine: 200 },
-  { id: 'unit-esl-ext-1-1791352049849', unitName: 'ESL-EXT-1', productionCapacity: 4200, totalMachine: 18, avgProdPerMachine: 233.33 }
+  { id: 'unit-esl-ext-1-1791352049849', unitName: 'ESL-EXT-2', productionCapacity: 4200, totalMachine: 18, avgProdPerMachine: 233.33 }
 ];
 
 const UNIT_STORAGE_KEY = 'knitprod_unit_configs';
@@ -30,10 +30,14 @@ export function getUnitConfigs(): UnitThresholdConfig[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        // Sanitize any outdated cached EKL count of 30 to the correct 29
+        // Sanitize any outdated cached EKL count of 30 to the correct 29, and legacy ESL-EXT-1 -> ESL-EXT-2
         return parsed.map((item: UnitThresholdConfig) => {
-          if (item.unitName.toUpperCase() === 'EKL') {
+          const clean = (item.unitName || '').trim().toLowerCase().replace(/[-_\s]+/g, '');
+          if (clean === 'ekl') {
             return { ...item, totalMachine: 29 };
+          }
+          if (clean === 'eslext1' || clean === 'eslextension1') {
+            return { ...item, unitName: 'ESL-EXT-2' };
           }
           return item;
         });
@@ -48,7 +52,12 @@ export function getUnitConfigs(): UnitThresholdConfig[] {
 export function saveUnitConfigs(configs: UnitThresholdConfig[]): void {
   if (typeof window === 'undefined') return;
   try {
-    const sanitized = configs.map(c => c.unitName.toUpperCase() === 'EKL' ? { ...c, totalMachine: 29 } : c);
+    const sanitized = configs.map(c => {
+      const clean = (c.unitName || '').trim().toLowerCase().replace(/[-_\s]+/g, '');
+      if (clean === 'ekl') return { ...c, totalMachine: 29 };
+      if (clean === 'eslext1' || clean === 'eslextension1') return { ...c, unitName: 'ESL-EXT-2' };
+      return c;
+    });
     localStorage.setItem(UNIT_STORAGE_KEY, JSON.stringify(sanitized));
     setTimeout(() => {
       try {
@@ -65,13 +74,16 @@ export function getUnitConfigByName(unitName: string): UnitThresholdConfig | und
   const normalized = (unitName || '').trim().toLowerCase().replace(/[-_\s]+/g, '');
   if (!normalized) return undefined;
 
+  const isEslExt2Key = (k: string) =>
+    k === 'eslext2' || k === 'eslextension2' || k === 'eslext1' || k === 'eslextension1';
+
   return configs.find(u => {
     const configNorm = (u.unitName || '').toLowerCase().replace(/[-_\s]+/g, '');
     if (configNorm === normalized) return true;
-    if (normalized === 'eslext1' || normalized === 'eslextension1') {
-      return configNorm === 'eslext1' || configNorm === 'eslextension1';
+    if (isEslExt2Key(normalized)) {
+      return isEslExt2Key(configNorm);
     }
-    if (configNorm === 'eslext1' || configNorm === 'eslextension1') {
+    if (isEslExt2Key(configNorm)) {
       return false;
     }
     if (normalized.includes('sub') && configNorm.includes('sub')) return true;
@@ -103,7 +115,7 @@ export function getTotalMachinesForUnit(unitName: string, defaultVal?: number): 
   if (clean === 'efl2') return 43;
   if (clean.includes('stripe')) return 10;
   if (clean.includes('eflext') || clean === 'extension') return 38;
-  if (clean === 'eslext1' || clean === 'eslextension1') return 18;
+  if (clean === 'eslext2' || clean === 'eslextension2' || clean === 'eslext1' || clean === 'eslextension1') return 18;
   if (clean === 'eslext' || clean === 'eslextension') return 36;
   if (clean.includes('sub')) return 153;
   return 29;

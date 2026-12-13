@@ -1921,6 +1921,8 @@ export default function ProductionLedgerView({ currentUser }: ProductionLedgerVi
       eflextension: 180,
       extension: 180,
       eslextension: 200,
+      eslext2: 233.33,
+      eslextension2: 233.33,
       eslext1: 233.33,
       eslextension1: 233.33,
     };

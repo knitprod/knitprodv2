@@ -462,7 +462,7 @@ export default function DualServerFailoverPanel({
       status: 'preflight',
       currentTable: null,
       totalRowsCopied: 0,
-      message: `Verifying connection and 12-table schema on ${targetLabel}...`,
+      message: `Verifying source & target connections and 12-table schema for ${targetLabel}...`,
       startedAt: new Date().toISOString(),
       completedAt: null,
       tables: initialTables
@@ -470,7 +470,7 @@ export default function DualServerFailoverPanel({
     setMigrationJob({ ...jobState, tables: [...initialTables] });
 
     try {
-      // Phase 1: Pre-flight verify all 12 tables on target server
+      // Phase 1: Pre-flight verify connectivity & all 12 tables on source and target servers
       const pre = await safeFetchJson('/api/supabase-failover/migrate-table', {
         method: 'POST',
         headers: authHeaders(),
@@ -487,14 +487,19 @@ export default function DualServerFailoverPanel({
             ? { ...t, status: 'pending' }
             : { ...t, status: 'error', error: chk.error || 'Missing or permission denied' };
         });
+        const failErr = pre.data?.message || 'Pre-flight check failed.';
         setMigrationJob({
           ...jobState,
           status: 'failed',
           completedAt: new Date().toISOString(),
-          error: pre.data?.message || 'Pre-flight schema check failed.',
+          error: failErr,
           message: 'Pre-flight check failed. Active/Paused server states were NOT changed.',
           tables: updatedTables
         });
+        setServerFeedback((prev) => ({
+          ...prev,
+          [sourceServerId]: { ok: false, text: failErr }
+        }));
         return;
       }
 

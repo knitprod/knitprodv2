@@ -467,7 +467,7 @@ export class GasClient {
           uid: 'EKL001',
           password: 'AskRaihan@123',
           department: 'Knitting',
-          assignedUnits: ['EKL', 'EFL', 'EFL-2', 'Auto Stripe', 'EFL-Extension', 'ESL-Extension', 'Sub-Contact', 'ESL-EXT-1'],
+          assignedUnits: ['EKL', 'EFL', 'EFL-2', 'Auto Stripe', 'EFL-Extension', 'ESL-Extension', 'Sub-Contact', 'ESL-EXT-2'],
           permission: 'Read / Write',
           status: 'Active',
           lastUpdated: '2026-11-22 12:00 AM'
